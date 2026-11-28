@@ -1,12 +1,29 @@
 #!/usr/bin/env bats
-# scripts/ci-plan-encrypted.sh against real OpenTofu 1.13.9 plan files (tests/fixtures/plans/README.md). Offline.
+# scripts/ci-plan-encrypted.sh against real plans that the pinned tofu makes here, offline, from
+# tests/fixtures/plans/{plain,encrypted}/main.tf (no provider, local backend; README.md there).
 
 bats_require_minimum_version 1.5.0
+
+setup_file() {
+  ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+  export PATH="$ROOT/.tools/bin:$PATH"
+  if ! command -v tofu >/dev/null; then
+    echo "tofu is not on PATH: run make tools (the pinned tofu goes to .tools/bin)" >&2
+    return 1
+  fi
+  local d
+  for d in plain encrypted; do
+    mkdir -p "$BATS_FILE_TMPDIR/$d"
+    cp "$ROOT/tests/fixtures/plans/$d/main.tf" "$BATS_FILE_TMPDIR/$d/"
+    tofu -chdir="$BATS_FILE_TMPDIR/$d" init -input=false -no-color >/dev/null
+    tofu -chdir="$BATS_FILE_TMPDIR/$d" plan -input=false -no-color -out="$BATS_FILE_TMPDIR/$d.tfplan" >/dev/null
+  done
+}
 
 setup() {
   ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
   SCRIPT="$ROOT/scripts/ci-plan-encrypted.sh"
-  FX="$ROOT/tests/fixtures/plans"
+  FX="$BATS_FILE_TMPDIR"
 }
 
 @test "an encrypted plan passes silently" {
@@ -42,6 +59,11 @@ setup() {
   [ "$status" -eq 1 ]
   jq '.encrypted_data = ""' "$FX/encrypted.tfplan" > "$BATS_TEST_TMPDIR/c"
   run "$SCRIPT" "$BATS_TEST_TMPDIR/c"
+  [ "$status" -eq 1 ]
+}
+
+@test "the policy check refuses the encrypted plan as plan JSON" {
+  run "$ROOT/scripts/ci-plan-policy.sh" "$FX/encrypted.tfplan" "$BATS_TEST_TMPDIR/s.md"
   [ "$status" -eq 1 ]
 }
 

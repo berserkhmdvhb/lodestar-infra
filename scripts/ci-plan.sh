@@ -12,7 +12,8 @@
 # only a whole registered value, so a line is never cut; the redaction is a second layer.
 # The workflow sets REDACT_WIF_PROVIDER and REDACT_SA from the CI identity secrets.
 # The plan file and the log live in a temporary directory that is removed on exit and never uploaded.
-# The summary is redacted the same way (addresses can carry values as keys, and issue bodies are not masked).
+# The summary is redacted the same way (addresses can carry values as keys, and issue bodies are not masked), and
+# its addresses pass through safe_addr (scripts/lib-redact.sh) inside a fenced text block.
 # Writes `exitcode=0` (no changes) or `exitcode=2` (changes) to $GITHUB_OUTPUT.
 # Structured inputs: CI_MASK_JSON names environment variables (space-separated) that hold JSON, such as
 # TF_VAR_services. Before any tofu command, every string and number leaf in them, and the owner and the repo of every
@@ -31,6 +32,9 @@ trap 'rm -rf "$work"' EXIT
 log="$work/tofu.log"
 plan="${CI_PLAN_OUT:-$work/plan}"
 json="${CI_PLAN_JSON:-$work/plan.json}"
+for f in "$plan" "$json"; do
+  [[ "$f" == /* ]] || { echo "::error::CI_PLAN_OUT and CI_PLAN_JSON must be absolute paths"; exit 1; }
+done
 
 mask_json() {
   local name leaf out n=0
@@ -67,12 +71,13 @@ if [[ "$code" -ne 0 && "$code" -ne 2 ]]; then fail "tofu plan failed"; fi
 
 tofu -chdir="$dir" show -no-color -json "$plan" >"$json" 2>>"$log" || fail "tofu show failed"
 
-jq -r '
+jq -r "$SAFE_ADDR_JQ"'
   [(.resource_changes // [])[] | select(.change.actions | . != ["no-op"] and . != ["read"])] as $c
   | def n(f): [$c[] | select(.change.actions | f)] | length;
   "Plan: \(n(. == ["create"])) to add, \(n(. == ["update"])) to change, \(n(. == ["delete"])) to destroy, \(n(. == ["delete", "create"] or . == ["create", "delete"])) to replace.",
   "",
-  (if ($c | length) == 0 then "No changes." else $c[] | "- `\(.address)`: \(.change.actions | join(", "))" end)
+  (if ($c | length) == 0 then "No changes."
+   else "```text", ($c[] | "- \(.address | safe_addr): \(.change.actions | join(", "))"), "```" end)
 ' "$json" | redact >"$summary"
 
 echo "exitcode=$code" >>"${GITHUB_OUTPUT:-/dev/null}"

@@ -162,18 +162,21 @@ These risks are accepted. What still controls each one:
      `tofu-planner` and `tofu-applier`. It can also delete or disable them. `iam.workloadIdentityPoolAdmin` can
      change the CI pools and providers, and `iam.serviceAccountUser` can attach any service account to nodes.
    - Google offers no resource scoping for IAM resources.
-   - Control: L5.4's identity-change guard fails on any service account, its IAM, or any pool or provider that the
-     env inventory doesn't list. It also fails on a node service account other than the root's own.
+   - Control: L5.4's privileged guard fails on any service-account-level IAM (`google_service_account_iam_*`) and
+     any `google_service_account_key`. Its identity guard fails on any change under `modules/gcp-github-wif` and on
+     any workload identity pool or provider. A service account itself is not guarded.
 2. **Service Usage.**
    - `serviceusage.serviceUsageAdmin` can disable `cloudkms`, `storage`, `iam` or `sts`, which breaks the backend
      or the CI identities.
-   - Control: the guard fails on disabling a service, and on `disable_on_destroy = true`.
+   - Control: disabling a service is a delete of its `google_project_service`, which the destroy guard catches.
 3. **Billing.**
    - `billing.costsManager` covers every budget on the billing account; Billing has no resource attributes.
-   - Control: the approval and the audit logs.
+   - Control: the approval and the audit logs for budgets. The privileged guard fails on any billing-account IAM
+     (`google_billing_account_iam_*`).
 4. **Audit config.**
    - `google_project_iam_audit_config` changes aren't limited by `modifiedGrantsByRole`.
-   - Control: the guard fails on any audit config change.
+   - Control: the privileged guard fails on any audit config change, and on any change to a project, folder or
+     organization IAM policy (its `auditConfigs`).
 5. **`cloudkms.keyHandles.*`** (Autokey), in `container.clusterAdmin` and `secretmanager.admin`.
    - It can't be named by a condition, and it can't reach the state ring. The trees don't use it.
    - Control: the approval and the audit logs.

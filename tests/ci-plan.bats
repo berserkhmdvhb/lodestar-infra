@@ -49,6 +49,10 @@ if [[ "$args" == *" show "* ]]; then
   if [[ -n "${TOFU_ADDR:-}" ]]; then
     printf '{"resource_changes":[{"address":"module.x.this[\\"%s:pull_request\\"]","change":{"actions":["create"]}},{"address":"module.x.that[\\"%s\\"]","change":{"actions":["update"]}}]}\n' "${TF_VAR_project_id}" "${REDACT_LEAF_1}"; exit 0
   fi
+  if [[ -n "${TOFU_INJECT:-}" ]]; then
+    jq -n '{resource_changes: [{address: "module.x.this[\"##[warning]x ::stop-commands::x `<!-- ``` \n y&>\"]",
+      change: {actions: ["create"]}}]}'; exit 0
+  fi
   if [[ -n "${TOFU_EMPTY:-}" ]]; then echo '{"resource_changes":[]}'; exit 0; fi
   cat <<'JSON'
 {"resource_changes":[
@@ -79,8 +83,10 @@ STUB
   [ "$status" -eq 0 ]
   [ -z "$output" ]
   [ "$(sed -n 1p "$D/summary.md")" = "Plan: 1 to add, 1 to change, 1 to destroy, 1 to replace." ]
-  grep -qF -- '- `module.a.google_x.one`: create' "$D/summary.md"
-  grep -qF -- '- `module.b.google_y.three`: delete, create' "$D/summary.md"
+  [ "$(sed -n 3p "$D/summary.md")" = '```text' ]
+  grep -qxF -- '- module.a.google_x.one: create' "$D/summary.md"
+  grep -qxF -- '- module.b.google_y.three: delete, create' "$D/summary.md"
+  [ "$(tail -n 1 "$D/summary.md")" = '```' ]
   run ! grep -q 'five\|six' "$D/summary.md"
   run ! grep -q SENTINEL "$D/summary.md"
   grep -qx 'exitcode=2' "$GITHUB_OUTPUT"
@@ -213,7 +219,7 @@ JSON
   export TF_VAR_services="$(services_json)" CI_MASK_JSON=TF_VAR_services TOFU_ADDR=1
   run "$SCRIPT" "$D/summary.md"
   [ "$status" -eq 0 ]
-  grep -qF -- '- `module.x.this["***:pull_request"]`: create' "$D/summary.md"
+  grep -qxF -- '- module.x.this["***:pull_request"]: create' "$D/summary.md"
   run ! grep -q 'SENTINEL' "$D/summary.md"
 }
 
@@ -238,4 +244,21 @@ JSON
   [ "$(sed -n 1p "$D/summary.md")" = "Plan: 1 to add, 1 to change, 1 to destroy, 1 to replace." ]
   [ -z "$(find "$D" -maxdepth 1 -name 'ci-plan.*')" ]
   run ! grep -q SENTINEL <<<"$output"
+}
+
+@test "an address with workflow commands, markdown and a newline is rendered harmlessly" {
+  TOFU_INJECT=1 run "$SCRIPT" "$D/summary.md"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  grep -qxF -- '- module.x.this["??[warning]x?::stop-commands::x????--???????y??"]: create' "$D/summary.md"
+  [ "$(grep -c '```' "$D/summary.md")" -eq 2 ]
+  run ! grep -q '##\|<\|&' "$D/summary.md"
+}
+
+@test "CI_PLAN_OUT and CI_PLAN_JSON must be absolute paths" {
+  CI_PLAN_OUT=rel.tfplan run "$SCRIPT" "$D/summary.md"
+  [ "$status" -eq 1 ]
+  grep -qF 'must be absolute paths' <<<"$output"
+  CI_PLAN_JSON=rel.json run "$SCRIPT" "$D/summary.md"
+  [ "$status" -eq 1 ]
 }
