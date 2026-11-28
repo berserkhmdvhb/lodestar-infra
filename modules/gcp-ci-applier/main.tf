@@ -7,8 +7,8 @@ locals {
 
   attribute_condition = "assertion.repository_owner_id=='${var.github_owner_id}' && assertion.repository_id=='${var.github_repo_id}' && assertion.event_name in ['push', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^${local.repository_regex}/\\\\.github/workflows/apply\\\\.yml@refs/heads/main$')"
 
-  # The roles this identity may hand out through IAM bindings, as a CEL list.
-  grantable_cel = join(", ", [for r in var.grantable_roles : "'${r}'"])
+  # Per IAM admin binding, the roles it may hand out, as a CEL list.
+  grantable_cel = { for k, l in var.grantable_roles : k => join(", ", [for r in l : "'${r}'"]) }
 }
 
 # Its own pool: a principal:// member belongs to the pool, so sharing the planner's pool would let a planner token
@@ -84,7 +84,7 @@ resource "google_project_iam_member" "applier_iam_admin" {
   condition {
     title       = "grant-only-allowed-roles"
     description = "May grant or revoke only the roles the roots use."
-    expression  = "${contains(keys(var.resource_conditions), each.value) ? "(${var.resource_conditions[each.value]}) && " : ""}api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly([${local.grantable_cel}])"
+    expression  = "${contains(keys(var.resource_conditions), each.value) ? "(${var.resource_conditions[each.value]}) && " : ""}api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly([${local.grantable_cel[each.value]}])"
   }
 }
 

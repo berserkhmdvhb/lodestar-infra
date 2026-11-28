@@ -106,32 +106,47 @@ variable "iam_admin_roles" {
 }
 
 variable "grantable_roles" {
-  type        = list(string)
-  description = "The only roles the applier may grant or revoke through its iam_admin_roles bindings."
+  type        = map(list(string))
+  description = "Per iam_admin_roles entry, the only roles that binding may grant or revoke (at most 10, Google's hasOnly limit)."
 
   validation {
-    condition     = alltrue([for r in var.grantable_roles : can(regex("^[A-Za-z0-9_./-]+$", r))])
+    condition     = alltrue([for r in flatten(values(var.grantable_roles)) : can(regex("^[A-Za-z0-9_./-]+$", r))])
     error_message = "grantable_roles may only contain letters, digits and _ . / -."
   }
 
   validation {
-    condition     = !contains(var.grantable_roles, "roles/owner") && !contains(var.grantable_roles, "roles/editor")
+    condition     = !contains(flatten(values(var.grantable_roles)), "roles/owner") && !contains(flatten(values(var.grantable_roles)), "roles/editor")
     error_message = "grantable_roles must not contain roles/owner or roles/editor."
   }
 
   validation {
-    condition     = length(var.grantable_roles) > 0 || length(var.iam_admin_roles) == 0
-    error_message = "grantable_roles must not be empty when iam_admin_roles is not."
+    condition     = toset(keys(var.grantable_roles)) == toset(var.iam_admin_roles)
+    error_message = "grantable_roles must have exactly one list per iam_admin_roles entry."
   }
 
   validation {
-    condition     = length(setintersection(toset(var.grantable_roles), toset(var.iam_admin_roles))) == 0
+    condition     = alltrue([for l in values(var.grantable_roles) : length(l) <= 10])
+    error_message = "Each grantable_roles list may hold at most 10 roles (Google's hasOnly limit)."
+  }
+
+  validation {
+    condition     = length(setintersection(toset(flatten(values(var.grantable_roles))), toset(var.iam_admin_roles))) == 0
     error_message = "grantable_roles must not contain a role in iam_admin_roles."
   }
 
   validation {
-    condition     = !anytrue([for r in var.grantable_roles : can(regex("^roles/(iam|resourcemanager)\\..*[Aa]dmin$", r))])
+    condition     = !anytrue([for r in flatten(values(var.grantable_roles)) : can(regex("^roles/(iam|resourcemanager)\\..*[Aa]dmin$", r))])
     error_message = "grantable_roles must not contain an IAM or resource manager admin role."
+  }
+
+  # Project-wide, these would reach every service account, the state key or bucket, or every secret.
+  validation {
+    condition = !anytrue([for r in lookup(var.grantable_roles, "roles/resourcemanager.projectIamAdmin", []) : (
+      contains(["roles/iam.workloadIdentityUser", "roles/iam.serviceAccountUser", "roles/iam.serviceAccountTokenCreator", "roles/iam.serviceAccountKeyAdmin"], r)
+      || can(regex("^roles/(cloudkms|storage)\\.", r))
+      || (can(regex("^roles/secretmanager\\.", r)) && r != "roles/secretmanager.secretAccessor")
+    )])
+    error_message = "The projectIamAdmin list must not hold an impersonation, Cloud KMS, Cloud Storage or Secret Manager role (only the conditioned secretAccessor)."
   }
 }
 

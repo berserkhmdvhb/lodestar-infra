@@ -4,19 +4,33 @@
 
 bats_require_minimum_version 1.5.0
 
-# Every role reference in the trees that is not a "roles/..." literal, as "<file>: <expression>", with what it
-# grants in the JSON form. "-" means nothing beyond the literals the test already extracts.
+# Every IAM grant resource type that may appear in a tree, and the iam_admin_roles entry whose binding grants
+# through it. "-" means no applier role administers it (the type is switched off in the root that calls it).
+declare -gA IAM_TYPE=(
+  ["google_project_iam_member"]="roles/resourcemanager.projectIamAdmin"
+  ["google_service_account_iam_member"]="roles/iam.serviceAccountAdmin"
+  ["google_kms_crypto_key_iam_member"]="roles/cloudkms.admin"
+  ["google_secret_manager_secret_iam_member"]="roles/secretmanager.admin"
+  # gcp-registry is called only by envs/apps, with enabled = false, and Artifact Registry does not honour
+  # modifiedGrantsByRole; the applier holds no role for it
+  ["google_artifact_registry_repository_iam_member"]="-"
+)
+
+# Every role reference in the trees that is not a "roles/..." literal, as "<file>: <expression>", with the IAM
+# resource type it grants through and the roles, in the JSON form ("<type>|<role> <role>..."). "-" means it
+# grants nothing by itself (its literals are counted where they are used).
 declare -gA NONLITERAL=(
-  # iterates local.roles, whose literals are extracted
+  # the list that each.value below iterates
   ["modules/gcp-node-sa/main.tf: var.use_default_node_role ? [\"roles/container.defaultNodeServiceAccount\"] : ["]="-"
-  ["modules/gcp-node-sa/main.tf: each.value"]="-"
+  ["modules/gcp-node-sa/main.tf: each.value"]="google_project_iam_member|roles/container.defaultNodeServiceAccount roles/logging.logWriter roles/monitoring.metricWriter roles/monitoring.viewer roles/stackdriver.resourceMetadata.writer"
   # the proxy-only subnet's role (ACTIVE), not an IAM role
   ["modules/gcp-network/main.tf: \"ACTIVE\""]="-"
-  # the custom branch is off in both roots (create_custom_connect_role = false); the default is a literal
+  # the custom branch is off in both roots (create_custom_connect_role = false)
   ["modules/gcp-github-wif/main.tf: var.create_custom_connect_role ? \"projects/\${var.project_id}/roles/\${google_project_iam_custom_role.connect[0].role_id}\" : var.deployer_cluster_role"]="-"
-  ["modules/gcp-github-wif/main.tf: local.cluster_role"]="-"
-  # prod's deployers and drift readers hold the custom connect role
-  ["envs/prod/main.tf: module.connect_role.role_name"]='projects/${project_id}/roles/gkeDnsConnect'
+  # the deployer, preview and drift grants: var.deployer_cluster_role, by default the literal below
+  ["modules/gcp-github-wif/main.tf: local.cluster_role"]="google_project_iam_member|roles/container.clusterViewer"
+  # prod passes the custom connect role to those same grants
+  ["envs/prod/main.tf: module.connect_role.role_name"]='google_project_iam_member|projects/${project_id}/roles/gkeDnsConnect'
 )
 
 setup() {
@@ -41,23 +55,42 @@ tree() {
   done
 }
 
-# usage: found <root>: every role the tree grants, one per line, sorted
-found() {
-  local f line key
+# usage: rolelines <root>: "<file>\t<enclosing resource type or ->\t<expression>" for every *role(s) = line
+rolelines() {
   cd "$ROOT"
-  {
-    tree "$1" | xargs grep -ohE '"roles/[A-Za-z0-9_.]+"' | tr -d '"'
-    while IFS= read -r line; do
-      f="${line%%:*}"
-      key="$f: $(sed -E 's/^[^=]*=[[:space:]]*//; s/[[:space:]]+$//' <<<"${line#*:}")"
-      if [ -z "${NONLITERAL[$key]+x}" ]; then
-        printf 'UNMAPPED %s\n' "$key"
-      elif [ "${NONLITERAL[$key]}" != "-" ]; then
-        printf '%s\n' "${NONLITERAL[$key]}"
-      fi
-    done < <(tree "$1" | xargs grep -HE '^[[:space:]]*[a-z_]*roles?[[:space:]]*=' |
-      grep -vE '=[[:space:]]*("roles/[A-Za-z0-9_.]+"|true|false)[[:space:]]*$')
-  } | LC_ALL=C sort -u
+  tree "$1" | xargs awk '
+    FNR == 1 { t = "-" }
+    /^resource "/ { t = $2; gsub(/"/, "", t) }
+    /^}/ { t = "-" }
+    /^[[:space:]]*[a-z_]*roles?[[:space:]]*=/ {
+      e = $0; sub(/^[^=]*=[[:space:]]*/, "", e); sub(/[[:space:]]+$/, "", e)
+      if (e != "true" && e != "false") print FILENAME "\t" t "\t" e
+    }'
+}
+
+# usage: granted <root>: "<admin role>\t<role>" for every role the tree grants, plus "ERROR ..." lines
+granted() {
+  local f t e key v r
+  while IFS=$'\t' read -r f t e; do
+    if [[ "$e" =~ ^\"(roles/[A-Za-z0-9_.]+)\"$ ]]; then
+      r="${BASH_REMATCH[1]}"
+      [[ "$t" == google_*_iam_* ]] || { printf 'ERROR %s: %s outside an IAM grant\n' "$f" "$r"; continue; }
+      [ -n "${IAM_TYPE[$t]+x}" ] || { printf 'ERROR unmapped IAM type %s (%s)\n' "$t" "$f"; continue; }
+      [ "${IAM_TYPE[$t]}" = "-" ] || printf '%s\t%s\n' "${IAM_TYPE[$t]}" "$r"
+    else
+      key="$f: $e"
+      [ -n "${NONLITERAL[$key]+x}" ] || { printf 'ERROR unmapped reference %s\n' "$key"; continue; }
+      v="${NONLITERAL[$key]}"
+      [ "$v" = "-" ] && continue
+      t="${v%%|*}"
+      [ -n "${IAM_TYPE[$t]+x}" ] || { printf 'ERROR unmapped IAM type %s (%s)\n' "$t" "$key"; continue; }
+      for r in ${v#*|}; do printf '%s\t%s\n' "${IAM_TYPE[$t]}" "$r"; done
+    fi
+  done < <(rolelines "$1")
+  # an IAM grant type the tree uses but no role line reaches (for example role = var.x) is unmapped too
+  while read -r t; do
+    [ -n "${IAM_TYPE[$t]+x}" ] || printf 'ERROR unmapped IAM type %s\n' "$t"
+  done < <(cd "$ROOT" && tree "$1" | xargs sed -nE 's/^resource "(google_[a-z_]*_iam_(member|binding|policy))".*/\1/p' | sort -u)
 }
 
 @test "each JSON parses and has exactly the five keys" {
@@ -74,34 +107,59 @@ found() {
   [[ "$output" != *gcp-ci-planner* ]]
 }
 
-@test "grantable_roles equals the roles granted under each root's tree" {
+@test "grantable_roles has one list per IAM admin role" {
   for r in apps prod; do
-    want="$(found "$r")"
-    if grep -q '^UNMAPPED ' <<<"$want"; then
-      echo "$r: unmapped non-literal role reference(s), add them to NONLITERAL:"
-      grep '^UNMAPPED ' <<<"$want"
+    run jq -e '(.grantable_roles | keys) == (.iam_admin_roles | sort)' "$ROLES/$r.json"
+    [ "$status" -eq 0 ] || { echo "$r: grantable_roles keys differ from iam_admin_roles"; return 1; }
+  done
+}
+
+@test "each binding's list equals the roles the tree grants through its resource types" {
+  for r in apps prod; do
+    got="$(granted "$r")"
+    if grep -q '^ERROR ' <<<"$got"; then
+      echo "$r:"; grep '^ERROR ' <<<"$got"
       return 1
     fi
-    have="$(jq -r '.grantable_roles[]' "$ROLES/$r.json" | LC_ALL=C sort -u)"
-    missing="$(LC_ALL=C comm -23 <(printf '%s\n' "$want") <(printf '%s\n' "$have"))"
-    extra="$(LC_ALL=C comm -13 <(printf '%s\n' "$want") <(printf '%s\n' "$have"))"
-    [ -z "$missing" ] || { echo "$r: missing from grantable_roles: $missing"; return 1; }
-    [ -z "$extra" ] || { echo "$r: extra in grantable_roles: $extra"; return 1; }
+    for admin in $(jq -r '.iam_admin_roles[]' "$ROLES/$r.json"); do
+      want="$(awk -F'\t' -v a="$admin" '$1 == a { print $2 }' <<<"$got" | LC_ALL=C sort -u)"
+      have="$(jq -r --arg a "$admin" '.grantable_roles[$a][]' "$ROLES/$r.json" | LC_ALL=C sort -u)"
+      missing="$(LC_ALL=C comm -23 <(printf '%s\n' "$want" | sed '/^$/d') <(printf '%s\n' "$have" | sed '/^$/d'))"
+      extra="$(LC_ALL=C comm -13 <(printf '%s\n' "$want" | sed '/^$/d') <(printf '%s\n' "$have" | sed '/^$/d'))"
+      [ -z "$missing" ] || { echo "$r $admin: missing: $missing"; return 1; }
+      [ -z "$extra" ] || { echo "$r $admin: extra: $extra"; return 1; }
+    done
+    orphan="$(cut -f1 <<<"$got" | sort -u | while read -r a; do jq -e --arg a "$a" '.iam_admin_roles | index($a)' "$ROLES/$r.json" >/dev/null || printf '%s\n' "$a"; done)"
+    [ -z "$orphan" ] || { echo "$r: grants through an admin role the applier lacks: $orphan"; return 1; }
+  done
+}
+
+@test "every roles/ literal in a tree is counted by a grant" {
+  for r in apps prod; do
+    lits="$(cd "$ROOT" && tree "$r" | xargs grep -ohE '"roles/[A-Za-z0-9_.]+"' | tr -d '"' | LC_ALL=C sort -u)"
+    seen="$( { granted "$r" | cut -f2; rolelines "$r" | awk -F'\t' '{ print $3 }' | tr -d '"'; } | LC_ALL=C sort -u)"
+    left="$(LC_ALL=C comm -23 <(printf '%s\n' "$lits") <(printf '%s\n' "$seen"))"
+    [ -z "$left" ] || { echo "$r: role literal(s) no grant accounts for: $left"; return 1; }
   done
 }
 
 @test "no list holds roles/owner or roles/editor" {
   for r in apps prod; do
-    run jq -r '(.project_roles + .iam_admin_roles + .grantable_roles + .billing_roles + (.resource_conditions | keys))[]' "$ROLES/$r.json"
+    run jq -r '(.project_roles + .iam_admin_roles + ([.grantable_roles[]] | add // []) + .billing_roles + (.resource_conditions | keys))[]' "$ROLES/$r.json"
+    [ "$status" -eq 0 ]
     ! grep -qxE 'roles/(owner|editor)' <<<"$output" || { echo "$r: owner or editor"; return 1; }
   done
 }
 
-@test "grantable_roles holds no state-bucket, KMS-admin or IAM-admin role" {
+@test "no list grants a state-bucket, KMS-admin or IAM-admin role, and the project list no impersonation, KMS, Storage or Secret Manager role" {
   for r in apps prod; do
-    bad="$(jq -r '.grantable_roles[]' "$ROLES/$r.json" |
+    bad="$(jq -r '[.grantable_roles[]] | add // [] | .[]' "$ROLES/$r.json" |
       grep -xE 'roles/storage\.(admin|objectAdmin)|roles/cloudkms\.admin|roles/iam\..*Admin' || true)"
     [ -z "$bad" ] || { echo "$r: not grantable: $bad"; return 1; }
+    bad="$(jq -r '.grantable_roles["roles/resourcemanager.projectIamAdmin"] // [] | .[]' "$ROLES/$r.json" |
+      grep -xE 'roles/iam\.(workloadIdentityUser|serviceAccountUser|serviceAccountTokenCreator|serviceAccountKeyAdmin)|roles/(cloudkms|storage)\..*|roles/secretmanager\..*' |
+      grep -vx 'roles/secretmanager.secretAccessor' || true)"
+    [ -z "$bad" ] || { echo "$r: not grantable project-wide: $bad"; return 1; }
   done
 }
 

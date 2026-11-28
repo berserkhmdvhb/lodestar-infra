@@ -24,7 +24,7 @@ variables {
   root              = "apps"
   project_roles     = ["roles/compute.networkAdmin", "roles/container.admin"]
   iam_admin_roles   = ["roles/resourcemanager.projectIamAdmin"]
-  grantable_roles   = ["roles/viewer", "roles/container.admin"]
+  grantable_roles   = { "roles/resourcemanager.projectIamAdmin" = ["roles/viewer", "roles/container.admin"] }
   state_bucket      = "your-state-bucket"
   state_kms_key_id  = "projects/your-project-id/locations/europe-west1/keyRings/r/cryptoKeys/k"
   billing_account   = "000000-000000-000000"
@@ -261,7 +261,7 @@ run "grantable_roles_reject_owner" {
   command = plan
 
   variables {
-    grantable_roles = ["roles/viewer", "roles/owner"]
+    grantable_roles = { "roles/resourcemanager.projectIamAdmin" = ["roles/viewer", "roles/owner"] }
   }
 
   expect_failures = [var.grantable_roles]
@@ -271,7 +271,7 @@ run "grantable_roles_reject_editor" {
   command = plan
 
   variables {
-    grantable_roles = ["roles/editor"]
+    grantable_roles = { "roles/resourcemanager.projectIamAdmin" = ["roles/editor"] }
   }
 
   expect_failures = [var.grantable_roles]
@@ -287,11 +287,11 @@ run "project_roles_reject_an_iam_admin_role" {
   expect_failures = [var.project_roles]
 }
 
-run "grantable_roles_required_with_iam_admin_roles" {
+run "grantable_roles_keys_must_cover_iam_admin_roles" {
   command = plan
 
   variables {
-    grantable_roles = []
+    grantable_roles = {}
   }
 
   expect_failures = [var.grantable_roles]
@@ -331,7 +331,7 @@ run "grantable_roles_reject_iam_admin_class_roles" {
   command = plan
 
   variables {
-    grantable_roles = ["roles/iam.securityAdmin"]
+    grantable_roles = { "roles/resourcemanager.projectIamAdmin" = ["roles/iam.securityAdmin"] }
   }
 
   expect_failures = [var.grantable_roles]
@@ -342,7 +342,7 @@ run "grantable_roles_reject_overlap_with_iam_admin_roles" {
 
   variables {
     iam_admin_roles = ["roles/container.admin"]
-    grantable_roles = ["roles/viewer", "roles/container.admin"]
+    grantable_roles = { "roles/container.admin" = ["roles/viewer", "roles/container.admin"] }
     project_roles   = ["roles/compute.networkAdmin"]
   }
 
@@ -386,4 +386,97 @@ run "resource_conditions_reject_an_unknown_role" {
   }
 
   expect_failures = [var.resource_conditions]
+}
+
+run "each_iam_admin_binding_gets_its_own_list" {
+  command = plan
+
+  variables {
+    iam_admin_roles = ["roles/resourcemanager.projectIamAdmin", "roles/iam.serviceAccountAdmin"]
+    grantable_roles = {
+      "roles/resourcemanager.projectIamAdmin" = ["roles/secretmanager.secretAccessor", "roles/container.clusterViewer"]
+      "roles/iam.serviceAccountAdmin"         = ["roles/iam.workloadIdentityUser"]
+    }
+  }
+
+  assert {
+    condition = (
+      one(google_project_iam_member.applier_iam_admin["roles/resourcemanager.projectIamAdmin"].condition).expression == "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['roles/secretmanager.secretAccessor', 'roles/container.clusterViewer'])"
+      && one(google_project_iam_member.applier_iam_admin["roles/iam.serviceAccountAdmin"].condition).expression == "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['roles/iam.workloadIdentityUser'])"
+    )
+    error_message = "each binding lists only its own roles; the conditioned secretAccessor is allowed at project level"
+  }
+}
+
+run "grantable_roles_reject_a_key_outside_iam_admin_roles" {
+  command = plan
+
+  variables {
+    grantable_roles = {
+      "roles/resourcemanager.projectIamAdmin" = ["roles/viewer"]
+      "roles/iam.serviceAccountAdmin"         = ["roles/iam.workloadIdentityUser"]
+    }
+  }
+
+  expect_failures = [var.grantable_roles]
+}
+
+run "grantable_roles_reject_more_than_ten_per_binding" {
+  command = plan
+
+  variables {
+    grantable_roles = { "roles/resourcemanager.projectIamAdmin" = [for i in range(11) : "roles/r${i}.viewer"] }
+  }
+
+  expect_failures = [var.grantable_roles]
+}
+
+run "project_list_rejects_workload_identity_user" {
+  command = plan
+
+  variables {
+    grantable_roles = { "roles/resourcemanager.projectIamAdmin" = ["roles/iam.workloadIdentityUser"] }
+  }
+
+  expect_failures = [var.grantable_roles]
+}
+
+run "project_list_rejects_service_account_token_creator" {
+  command = plan
+
+  variables {
+    grantable_roles = { "roles/resourcemanager.projectIamAdmin" = ["roles/iam.serviceAccountTokenCreator"] }
+  }
+
+  expect_failures = [var.grantable_roles]
+}
+
+run "project_list_rejects_kms_roles" {
+  command = plan
+
+  variables {
+    grantable_roles = { "roles/resourcemanager.projectIamAdmin" = ["roles/cloudkms.cryptoKeyEncrypterDecrypter"] }
+  }
+
+  expect_failures = [var.grantable_roles]
+}
+
+run "project_list_rejects_storage_roles" {
+  command = plan
+
+  variables {
+    grantable_roles = { "roles/resourcemanager.projectIamAdmin" = ["roles/storage.objectViewer"] }
+  }
+
+  expect_failures = [var.grantable_roles]
+}
+
+run "project_list_rejects_secret_manager_admin" {
+  command = plan
+
+  variables {
+    grantable_roles = { "roles/resourcemanager.projectIamAdmin" = ["roles/secretmanager.admin"] }
+  }
+
+  expect_failures = [var.grantable_roles]
 }
