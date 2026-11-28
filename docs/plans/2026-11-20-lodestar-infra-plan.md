@@ -834,7 +834,7 @@ with mock providers.
 ### Task L5.7: GitHub environments as code
 **Files:** `scripts/github-settings.sh`, `tests/github-settings.bats`.
 
-- [ ] **Tests first:**
+- [x] **Tests first:**
   - The dry run prints the `PUT /repos/<repo>/environments/infra-apply-apps` and `…/infra-apply-prod` bodies.
   - Each environment has: reviewers (the repository owner, whose user id is read from the API at run time; nothing
     hard-coded), `prevent_self_review: false`, custom branch policies with `main` only; `wait_timer: 5` on prod only.
@@ -842,8 +842,10 @@ with mock providers.
   - An owner that's an organization, not a user, stops `--apply` with a named message (the team reviewer would be a
     choice to make).
   - The script never sets secrets. It prints which environment secrets to set, by name.
-- [ ] **Implement** with the existing `call()` helper.
-- [ ] **Commit:** `feat(settings): the infra-apply environments, with the owner as reviewer`.
+- [x] **Implement** with the existing `call()` helper.
+- [x] **Commit:** `feat(settings): the infra-apply environments, with the owner as reviewer`.
+
+**Executed (2026-11-28):** c4f05fe..9def624. `github-settings.sh` creates `infra-apply-apps` and `infra-apply-prod`: the repository owner (read from the API) as reviewer, self-review allowed, a `main`-only branch policy, and a 5-minute wait on prod. An Organization owner stops `--apply`. Secrets are printed by name, never set. The review approved it; 1 follow-up commit (fail closed on an unreadable policy list, and match the policy type). 25 bats; fresh clone clean.
 
 ### Task L5.8: Docs: the CI flow, break-glass, and the rollout runbook
 **Files:**
