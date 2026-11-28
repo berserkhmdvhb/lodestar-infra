@@ -19,7 +19,9 @@ Nothing in this repository applies anything automatically. You run every command
 
 - OpenTofu 1.13.9 (`make tools` from the repository root installs it into `./.tools/bin`).
 - Your own credentials: `gcloud auth application-default login`.
-- A project you own, with billing on.
+- A project you own, with billing on. Export `PROJECT_ID` as its id.
+- A project created through the API (not the console or gcloud) needs Service Usage first:
+  `gcloud services enable serviceusage.googleapis.com --project="${PROJECT_ID}"`.
 
 ## 1. Variables
 

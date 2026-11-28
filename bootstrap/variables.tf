@@ -114,6 +114,11 @@ variable "ci_github_repo_id" {
 variable "ci_sub_claim_prefix" {
   type        = string
   description = "This repository's immutable OIDC subject prefix: repo:<owner>@<owner_id>/<repo>@<repo_id>."
+
+  validation {
+    condition     = var.ci_sub_claim_prefix == try("repo:${split("/", var.ci_github_repository)[0]}@${var.ci_github_owner_id}/${split("/", var.ci_github_repository)[1]}@${var.ci_github_repo_id}", "")
+    error_message = "ci_sub_claim_prefix must be repo:<owner>@<owner_id>/<repo>@<repo_id>, built from ci_github_repository, ci_github_owner_id and ci_github_repo_id."
+  }
 }
 
 variable "enable_applier" {
@@ -130,6 +135,6 @@ variable "planner_admits_apply" {
 
 variable "import_ci_planner" {
   type        = bool
-  description = "Import the planner that envs/apps created (this repository's project). False only for a project without one, and in the mock tests."
+  description = "Import the existing planner (true for the apps project, whose planner envs/apps created). False only for a project without a planner, and in the mock tests. False on the apps project fails closed: the creates conflict with the live objects, and any create under module.ci_planner is a stop."
   default     = true
 }

@@ -57,6 +57,8 @@ import {
   id       = "projects/${var.project_id}/locations/${var.region}/keyRings/${var.kms_key_ring_name}/cryptoKeys/${var.kms_key_name} roles/cloudkms.cryptoKeyEncrypterDecrypter serviceAccount:${local.planner_sa}"
 }
 
+# The one expected change of the import plan (12 to import, 0 to add, 1 to change, 0 to destroy): the importer
+# leaves disable_on_destroy and disable_dependent_services unset, so the plan sets them in state, in place.
 import {
   for_each = local.planner_import
   to       = module.ci_planner.google_project_service.cloudbilling

@@ -18,6 +18,8 @@ repository root.
 - OpenTofu 1.13.9 (`make tools` installs it into `./.tools/bin`).
 - Your own credentials: `gcloud auth application-default login`.
 - The production project, with billing on. Export `PROJECT_ID` as the production project id.
+- A project created through the API (not the console or gcloud) needs Service Usage first:
+  `gcloud services enable serviceusage.googleapis.com --project="${PROJECT_ID}"`.
 
 ## 1. Variables
 

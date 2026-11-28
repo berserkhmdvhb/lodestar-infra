@@ -74,22 +74,23 @@ has() { block "$1" | grep -qF -- "$2" || { echo "module $1 lacks: $2"; return 1;
 }
 
 @test "no CI identity and no custom role definition here: both live in bootstrap/prod" {
-  run ! grep -nE '^module "(ci_planner|connect_role)"|gcp-ci-planner|gcp-gke-connect-role' "$P/main.tf"
+  run ! grep -nE '^module "(ci_planner|connect_role)"|source *= *"[^"]*(gcp-ci-planner|gcp-gke-connect-role)"' "$P/main.tf"
   run ! grep -nE 'CI_WIF_PROVIDER|CI_SERVICE_ACCOUNT|ci_planner' "$P/outputs.tf"
   run ! grep -n 'variable "ci_' "$P/variables.tf"
   grep -qE '^module "connect_role" \{' "$ROOT/bootstrap/prod/ci.tf"
   grep -qE '^module "ci_planner" \{' "$ROOT/bootstrap/prod/ci.tf"
-  # the role id has one source: the module's role_id, which the local here must equal
-  id="$(sed -nE 's/^ *role_id *= *"([A-Za-z0-9_.]+)"$/\1/p' "$ROOT/modules/gcp-gke-connect-role/main.tf")"
-  [ -n "$id" ]
-  grep -qxF "  dns_connect_role_id = \"$id\"" "$P/main.tf"
+  # the role id has one source, role.json, read by the module and by this root
+  grep -qF 'role_id     = jsondecode(file("${path.module}/role.json")).role_id' "$ROOT/modules/gcp-gke-connect-role/main.tf"
+  grep -qxF '  dns_connect_role_id = jsondecode(file("${path.module}/../../modules/gcp-gke-connect-role/role.json")).role_id' "$P/main.tf"
+  [ "$(jq -r .role_id "$ROOT/modules/gcp-gke-connect-role/role.json")" = gkeDnsConnect ]
 }
 
 @test "the connect role module has exactly the permissions gcp-github-wif creates itself" {
   a="$(grep -h 'permissions *=' "$ROOT/modules/gcp-gke-connect-role/main.tf" | tr -s ' ')"
   b="$(grep -h 'permissions *=' "$ROOT/modules/gcp-github-wif/main.tf" | tr -s ' ')"
   [ -n "$a" ] && [ "$a" = "$b" ]
-  [ "$(grep -hE '^ *(role_id|title|stage) *=' "$ROOT/modules/gcp-gke-connect-role/main.tf" | tr -s ' ')" = "$(grep -hE '^ *(role_id|title|stage) *=' "$ROOT/modules/gcp-github-wif/main.tf" | tr -s ' ')" ]
+  [ "$(grep -hE '^ *(title|stage) *=' "$ROOT/modules/gcp-gke-connect-role/main.tf" | tr -s ' ')" = "$(grep -hE '^ *(title|stage) *=' "$ROOT/modules/gcp-github-wif/main.tf" | tr -s ' ')" ]
+  [ "$(grep -hE '^ *role_id *=' "$ROOT/modules/gcp-github-wif/main.tf" | tr -s ' ')" = " role_id = \"$(jq -r .role_id "$ROOT/modules/gcp-gke-connect-role/role.json")\"" ]
 }
 
 @test "project-level IAM in gcp-project waits for the API enablement; bootstrap/prod enables Resource Manager" {

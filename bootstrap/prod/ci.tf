@@ -60,5 +60,6 @@ module "applier" {
   billing_account     = var.billing_account
   billing_roles       = local.applier_roles.billing_roles
 
-  depends_on = [google_project_service.apis]
+  # module.ci_planner enables cloudbilling.googleapis.com, which the billing grant needs.
+  depends_on = [google_project_service.apis, module.ci_planner]
 }

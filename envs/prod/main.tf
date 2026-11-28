@@ -14,8 +14,8 @@ locals {
     "secretmanager.googleapis.com",
   ]
 
-  # The custom role is defined in bootstrap/prod, so CI can grant it but never edit it. Its id, as defined there.
-  dns_connect_role_id = "gkeDnsConnect"
+  # The custom role is defined in bootstrap/prod, so CI can grant it but never edit it. Its id has one source.
+  dns_connect_role_id = jsondecode(file("${path.module}/../../modules/gcp-gke-connect-role/role.json")).role_id
 }
 
 module "project" {

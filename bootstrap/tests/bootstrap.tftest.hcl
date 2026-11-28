@@ -141,3 +141,13 @@ run "no_placeholder_survives" {
     error_message = "every placeholder in roles/apps.json is substituted"
   }
 }
+
+run "mismatched_ci_prefix_rejected" {
+  command = plan
+
+  variables {
+    ci_sub_claim_prefix = "repo:example-owner@111111111/example-infra-repo@999"
+  }
+
+  expect_failures = [var.ci_sub_claim_prefix]
+}

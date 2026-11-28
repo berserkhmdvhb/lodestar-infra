@@ -47,4 +47,7 @@ module "applier" {
   state_kms_key_id    = module.state.kms_key_id
   billing_account     = var.billing_account
   billing_roles       = local.applier_roles.billing_roles
+
+  # module.ci_planner enables cloudbilling.googleapis.com, which the billing grant needs.
+  depends_on = [module.ci_planner]
 }

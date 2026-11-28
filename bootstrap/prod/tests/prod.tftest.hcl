@@ -42,8 +42,12 @@ run "apis_include_serviceusage" {
     error_message = "Service Usage must be enabled (the production env root bills requests to the project)"
   }
   assert {
-    condition     = length(google_project_service.apis) == 5
-    error_message = "cloudkms, storage, serviceusage, cloudresourcemanager and iam"
+    condition     = length(google_project_service.apis) == 7
+    error_message = "cloudkms, storage, serviceusage, cloudresourcemanager, iam, iamcredentials and sts"
+  }
+  assert {
+    condition     = contains(keys(google_project_service.apis), "iamcredentials.googleapis.com") && contains(keys(google_project_service.apis), "sts.googleapis.com")
+    error_message = "CI exchanges tokens before envs/prod's first apply: IAM Credentials and STS are enabled here"
   }
 }
 
