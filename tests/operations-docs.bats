@@ -172,3 +172,107 @@ oldblocks() {
   echo "$output"
   [ "$status" -eq 1 ]
 }
+
+# usage: section <file> <heading-regex>: the lines from the matching heading to the next heading of the same or a
+# higher level, outside fenced blocks included
+section() {
+  awk -v re="$2" '
+    /^```/ { fence = !fence }
+    !fence && /^#+ / { lvl = length($1); if (on && lvl <= start) on = 0; if ($0 ~ re) { on = 1; start = lvl } }
+    on
+  ' "$1"
+}
+
+# usage: links_resolve <file>...: every relative link of each file exists, and every anchor is a heading there
+links_resolve() {
+  for doc in "$@"; do
+    while IFS= read -r link; do
+      path="${link%%#*}"
+      anchor=""
+      [[ "$link" == *"#"* ]] && anchor="${link#*#}"
+      target="$(dirname "$doc")/$path"
+      [ -z "$path" ] && target="$doc"
+      [ -e "$target" ] || { echo "broken link in $doc: $link"; return 1; }
+      if [ -n "$anchor" ] && [[ "$target" == *.md ]]; then
+        outside "$target" | grep -E '^#{1,6} ' | sed -E 's/^#+ +//' | while IFS= read -r h; do printf '%s\n' "$h" | slug; done | grep -qxF -- "$anchor" \
+          || { echo "missing anchor in $doc: $link"; return 1; }
+      fi
+    done < <(outside "$doc" | grep -oE '\]\([^)]+\)' | sed -E 's/^\]\(//; s/\)$//' | grep -vE '^(https?:|mailto:)')
+  done
+}
+
+@test "ci-applies.md: its ten sections exist, and its links and anchors resolve, the design file included" {
+  doc="$NEWDIR/ci-applies.md"
+  for n in 1 2 3 4 5 6 7 8 9 10; do
+    outside "$doc" | grep -qE "^## ${n}\. " || { echo "missing section ${n}"; return 1; }
+  done
+  [ "$(outside "$doc" | grep -cE '^## [0-9]+\. ')" -eq 10 ]
+  grep -qF '](../designs/2026-11-28-ci-applies.md)' "$doc"
+  links_resolve "$doc" "$ROOT/docs/ci-identity-runbook.md" "$ROOT/docs/hardening-runbook.md" \
+    "$ROOT/bootstrap/README.md" "$ROOT/bootstrap/prod/README.md"
+}
+
+@test "ci-applies.md: every rollout step names its expected Plan: line, and the exact counts are there" {
+  doc="$NEWDIR/ci-applies.md"
+  for n in 1 2 3 4 5; do
+    s="$(section "$doc" "^### Step ${n}: ")"
+    [ -n "$s" ] || { echo "missing rollout step ${n}"; return 1; }
+    grep -qE '`Plan: [0-9]+ to ' <<<"$s" || { echo "step ${n} names no Plan: line"; return 1; }
+  done
+  r="$(section "$doc" '^## 9\. ')"
+  for line in \
+    'Plan: 0 to add, 0 to change, 0 to destroy, 0 to replace.' \
+    'Plan: 12 to import, 0 to add, 1 to change, 0 to destroy.' \
+    'Plan: 0 to add, 0 to change, 0 to destroy, 12 to forget.' \
+    'Plan: 16 to add, 1 to change, 0 to destroy.' \
+    'Plan: 0 to add, 1 to change, 0 to destroy, 0 to replace.' \
+    'Plan: 39 to add, 0 to change, 0 to destroy.'; do
+    grep -qF -- "$line" <<<"$r" || { echo "missing: $line"; return 1; }
+  done
+  grep -qF 'Plan: 39 to add, 0 to change, 0 to destroy.' "$ROOT/docs/production-runbook.md"
+}
+
+@test "ci-applies.md: the exit codes, the issue, the superseded rule, force-unlock and the risks are covered" {
+  doc="$NEWDIR/ci-applies.md"
+  for code in 0 1 4 5 6; do grep -qE "^\| ${code} \| " "$doc" || { echo "exit code ${code} missing"; return 1; }; done
+  grep -qF 'Apply failed in envs/<root>' "$doc"
+  grep -qF 'stale: re-run the workflow' "$doc"
+  grep -qF 'no plan: re-run the workflow' "$doc"
+  grep -qF 'approve prod after that run has applied apps' "$doc"
+  grep -qF 'force-unlock "${LOCK_ID}"' "$doc"
+  grep -qF 'bootstrap changed: apply by hand (docs/operations/ci-applies.md)' "$doc"
+  grep -qF 'set a team reviewer' "$doc"
+  grep -qF '](ci-applier-roles.md#not-enforced-by-iam)' "$doc"
+  grep -qF 'A detection control for the CI identities' "$doc"
+  grep -qF 'Per-secret grants' "$doc"
+}
+
+@test "README: CI applies after approval, a Break-glass section, and no \"never from CI\"" {
+  run ! grep -qiF 'never from CI' "$ROOT/README.md"
+  run ! grep -qF 'never runs' "$ROOT/README.md"
+  grep -qx '## Applying' "$ROOT/README.md"
+  grep -qx '### Break-glass' "$ROOT/README.md"
+  grep -qF '](docs/operations/ci-applies.md)' "$ROOT/README.md"
+}
+
+@test "github-identity.md 6.8 covers the five gaps of L4.8" {
+  s="$(section "$NEWDIR/github-identity.md" '^### 6\.8 ')"
+  for phrase in 'Why the plan file is deleted' 'Check the variable names afterwards' 'How to undo' \
+    "The env file's variables" 'The `remove_default_node_pool` warning'; do
+    grep -qF -- "**${phrase}" <<<"$s" || { echo "6.8 lacks: ${phrase}"; return 1; }
+  done
+  grep -qF '](README.md#the-env-file-and-the-private-folder)' <<<"$s"
+  grep -qF '](ci-applies.md#' <<<"$s"
+}
+
+@test "the by-hand env-root applies point at the CI flow, and the bootstrap READMEs name their CI identities" {
+  for f in "$NEWDIR/opentofu.md" "$NEWDIR/github-identity.md" "$ROOT/docs/hardening-runbook.md" "$ROOT/docs/production-runbook.md"; do
+    grep -qF 'ci-applies.md#step-' "$f" || { echo "no pointer to the CI flow in $f"; return 1; }
+    grep -qF 'stay valid' "$f" || { echo "no 'stay valid' line in $f"; return 1; }
+  done
+  run ! grep -qF 'grants its own planner' "$ROOT/bootstrap/README.md" "$ROOT/bootstrap/prod/README.md"
+  grep -qF 'tofu-applier' "$ROOT/bootstrap/README.md"
+  grep -qF 'tofu-applier' "$ROOT/bootstrap/prod/README.md"
+  grep -qF '`bootstrap` output `applier_service_account`' "$ROOT/docs/ci-identity-runbook.md"
+  run ! grep -qF 'envs/apps output -raw CI_' "$ROOT/docs/ci-identity-runbook.md"
+}

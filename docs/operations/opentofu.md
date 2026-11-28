@@ -429,6 +429,9 @@ may match only the summary; anything else is a hard stop. No line may start with
 
 ### 12.2 Apply, then plan again
 
+Once CI applies are live ([CI applies, rollout step 4](ci-applies.md#step-4-the-first-real-run)), a change like this
+one is a merge, then your approval of the run; until then the by-hand commands below stay valid.
+
 Before applying: enabling Secrets encryption **restarts the cluster control plane**. On a zonal cluster the
 control plane is unavailable meanwhile: running Pods keep serving, but `kubectl`, CI deploys, External Secrets
 syncs and the autoscaler pause until it is back (an estimate: 10 to 30 minutes, not a promise). Pick a quiet
@@ -484,6 +487,11 @@ Rollback and the one allowed destroy (the audit config) are in the hardening run
 key or ring (`prevent_destroy`).
 
 ### 12.4 The CI identity (L1.7), as run on 2026-11-27
+
+History: since task L5.3 the planner lives in `bootstrap/`, not in `envs/apps`, so this section is the record of the
+2026-11-27 run and no longer matches the code (`envs/apps` has no `ci_*` variables and no `CI_*` outputs). The live
+planner moves by [CI applies, rollout step 2](ci-applies.md#step-2-the-apps-project-by-hand); a new setup follows
+[`ci-identity-runbook.md`](../ci-identity-runbook.md).
 
 Run from: this repository's root, in the terminal of section 11. Goal: a read-only, keyless identity so that pull
 requests show a plan summary and a weekly run plans `main` against the live project. The reasons, the limits of

@@ -3,15 +3,16 @@
 The shared platform for Kynosura and the fullstack template, as code: a GKE cluster and the
 Cloudflare edge in front of it, written in OpenTofu.
 
-CI validates, lints and runs mock-provider tests; it never holds cloud credentials and never runs
-`tofu apply`. The agent that wrote this code never applies it. The owner applies the bootstrap once and,
-after reviewing the plan, runs the state-only import by hand: see [`docs/import-runbook.md`](docs/import-runbook.md).
+CI validates, lints and runs mock-provider tests without cloud credentials. After a merge to `main`, `apply.yml`
+plans the changed env root, and applies exactly that plan only once the owner approves it in GitHub (see
+[Applying](#applying)). The agent that wrote this code never applies it. The bootstrap roots and imports stay by hand:
+see [`docs/import-runbook.md`](docs/import-runbook.md).
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
-| `bootstrap/` | One-off root that creates the remote-state bucket (non-production), with `bootstrap/prod/` for the production project |
+| `bootstrap/` | The remote-state bucket and key and every CI identity (planner and applier) of the non-production project, with `bootstrap/prod/` for the production project; applied by hand only |
 | `modules/` | Reusable modules, each with a `tofu test` file using mock providers |
 | `modules/gcp-platform-secret` | Secret containers for non-app namespaces (the Cloudflare tunnel token) with one conditional access grant each; see [operations runbook 8.6](docs/operations/secrets.md#86-the-cloudflare-tunnel-token-cloudflared-namespace) |
 | `modules/gcp-state-backend` | The state bucket and its KMS key, used by `bootstrap/` and `bootstrap/prod/` |
@@ -20,9 +21,9 @@ after reviewing the plan, runs the state-only import by hand: see [`docs/import-
 | `envs/prod/` | The root for the production project and its regional cluster; built by the [production runbook](docs/production-runbook.md) |
 | `docs/` | Plans, decisions, the import runbook, the hardening runbook, the [CI identity runbook](docs/ci-identity-runbook.md) and the [operations runbook](docs/operations/README.md) of every manual step |
 | `tools/` | `pins.tsv` (pinned, checksum-verified toolchain) and hash-pinned Python requirements |
-| `scripts/` | `tools.sh` installer and its safe archive extractor; `github-settings.sh` (repository settings as code); `ci-plan.sh` (the CI plan summary); `ci-changed.sh` (which roots a change touches) |
+| `scripts/` | `tools.sh` installer and its safe archive extractor; `github-settings.sh` (repository settings and the `infra-apply-*` environments as code); `ci-plan.sh` (the CI plan summary); `ci-changed.sh` (which roots a change touches); `ci-plan-encrypted.sh`, `ci-plan-policy.sh`, `ci-apply.sh` and `ci-superseded.sh` (the apply flow's checks) |
 | `tests/` | Bats tests for the installer, the settings script and the CI plan script |
-| `.github/` | Workflows (CI, PR title, Scorecard, Plan, Drift), Dependabot and the pull request template |
+| `.github/` | Workflows (CI, PR title, Scorecard, Plan, Drift, Apply), Dependabot and the pull request template |
 
 ## Prerequisite
 
@@ -57,7 +58,8 @@ Scorecard weekly.
 The IaC security scan is its own step (`IaC security scan (checkov)`, `make checkov`): test files are excluded, and a failed check or a file checkov cannot parse fails the build.
 
 zizmor runs offline, so its online audits (impostor-commit, known-vulnerable-actions) are skipped: the
-action SHA pins are not network-verified in CI.
+action SHA pins are not network-verified in CI. zizmor also exits 0 on a workflow it cannot parse; actionlint, which
+`make check` and CI run too, catches that.
 
 To protect `main`, the owner runs this once, logged in with their own `gh auth login` as a repository admin:
 
@@ -82,7 +84,7 @@ requests from this repository; `drift.yml` plans `main` every Monday and opens o
 "Drift detected in envs/apps". Both use a read-only Workload Identity identity (`modules/gcp-ci-planner`),
 plan with `-lock=false`, never print or upload the plan, and succeed without planning until the owner
 has applied the identity and set the repository secrets: see [`docs/ci-identity-runbook.md`](docs/ci-identity-runbook.md).
-They never apply anything.
+They never apply anything; `apply.yml` (below) does, after the owner's approval.
 
 ### Provider updates
 
@@ -92,12 +94,37 @@ mock-provider tests. If it ever fails to keep the lock files right, bump by hand
 change the pin, then run `tofu providers lock -platform=linux_amd64 -platform=darwin_arm64` in each
 root and module.
 
-## Applying (by hand, never from CI)
+## Applying
 
-Follow [`docs/import-runbook.md`](docs/import-runbook.md): bootstrap the state bucket once, then plan,
-review and apply the import of `envs/apps` (variables go in git-ignored `*.tfvars` files), then run the
-verification checks. After that, [`docs/hardening-runbook.md`](docs/hardening-runbook.md) applies the
-security baseline (secrets encryption, RBAC, flow logs, audit logs) as in-place changes.
+`envs/apps` and `envs/prod` change through CI, once the rollout is done
+([`docs/operations/ci-applies.md`](docs/operations/ci-applies.md), section 9):
+
+1. A pull request shows its plan summary (`plan.yml`). Review it and merge.
+2. On `main`, `apply.yml` plans the changed root again as the read-only planner, checks the plan against the policy
+   guards (no destroy, privileged IAM or identity change without an explicit input on a manual run), and uploads the
+   encrypted plan.
+3. The owner reviews the summary and approves the run in the GitHub environment `infra-apply-<root>`.
+4. The applier applies exactly that plan, and a verify plan must report `No changes`. The run comments on the merged
+   PR; a failure opens the issue "Apply failed in envs/<root>".
+
+Dry runs (`mode=plan`), the `allow_*` inputs, `APPLY_ENABLED`, failures and the rollout are in
+[`docs/operations/ci-applies.md`](docs/operations/ci-applies.md).
+
+By hand, always: the `bootstrap/` and `bootstrap/prod/` roots (the state backend and every CI identity), imports and
+other one-off steps. [`docs/import-runbook.md`](docs/import-runbook.md) bootstraps the state bucket once, then plans,
+reviews and applies the import of `envs/apps` (variables go in git-ignored `*.tfvars` files). Its later changes,
+such as the security baseline of [`docs/hardening-runbook.md`](docs/hardening-runbook.md), were applied by hand
+before CI applies existed; those runbooks' by-hand commands stay valid until the rollout's step 4.
+
+### Break-glass
+
+When CI can't apply (GitHub Actions or the applier is down, or a lock needs clearing), the owner applies by hand, with
+their own login, following the same runbooks: plan into a file, review it with the runbook's checks, apply that
+file, delete it, then plan again for `No changes`. First switch CI applies off (delete `APPLY_ENABLED`) and reject any
+waiting run, and open an issue that says why break-glass was used. Afterwards, a dry run
+(`gh workflow run apply.yml -R <owner>/lodestar-infra -f root=<root> -f mode=plan`) must report `No changes` before `APPLY_ENABLED` goes back to
+`true`. A lock left by an interrupted CI apply: [`docs/operations/ci-applies.md`](docs/operations/ci-applies.md),
+section 7.
 
 The step-by-step guides live in the fullstack template repository: `wiki/gke-cluster-setup.md` and
 `wiki/cloudflare-setup.md`.

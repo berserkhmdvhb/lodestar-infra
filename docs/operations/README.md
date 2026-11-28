@@ -39,6 +39,8 @@ them); this table says where each section lives.
 | 14. Troubleshooting index | [troubleshooting.md](troubleshooting.md#14-troubleshooting-index) |
 | 15. Concepts glossary | [glossary.md](glossary.md#15-concepts-glossary) |
 | 16. Appendix: pausing the cluster and other one-off commands | [gke.md](gke.md#16-appendix-pausing-the-cluster-and-other-one-off-commands) |
+| CI applies: approve, dry runs, failures, the rollout (its own sections 1 to 10) | [ci-applies.md](ci-applies.md#1-how-it-works) |
+| The CI applier's roles, per root | [ci-applier-roles.md](ci-applier-roles.md) |
 
 Cloudflare: to be written from the owner's setup run.
 

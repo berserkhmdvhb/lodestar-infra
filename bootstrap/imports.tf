@@ -1,6 +1,7 @@
 # The planner moves here from envs/apps, unchanged: one import block per resource instance. Every id is built from
-# variables and locals only. The first plan shows imports only (0 to add, 0 to change, 0 to destroy); then envs/apps
-# forgets the planner (its removed block). The blocks do nothing once the resources are in state; they may stay.
+# variables and locals only. The first plan shows 12 to import, 0 to add, 1 to change (cloudbilling, below) and
+# 0 to destroy; then envs/apps forgets the planner (its removed block). The blocks do nothing once the resources are
+# in state; they may stay.
 # Each block iterates over nothing when import_ci_planner is false: on a project without a planner, and in the mock
 # tests (tofu test panics on an import under a mock provider). Id formats are the google 8.12.0 provider docs'.
 

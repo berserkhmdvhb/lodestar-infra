@@ -22,6 +22,7 @@
   - the import apply, which writes state only.
 
   The owner's no-change `tofu plan` is the acceptance test of phase 1.
+- **CI applies non-bootstrap roots after the owner's approval; the agent still never applies.** (Phase 5, 2026-11-28.)
 - **Provider and tool versions:** pinned. `.terraform.lock.hcl` is committed for every root, with hashes for `linux_amd64` and `darwin_arm64`.
 - **Never in Git:** `*.tfstate*`, `*.tfvars`, `.terraform/`, plan files, tokens, account IDs and project numbers. `*.tfvars.example` files carry placeholders only.
 - **Security defaults are the guides' settings, or stricter:**

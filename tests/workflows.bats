@@ -234,7 +234,7 @@ tfvars() { grep -E '^ +TF_VAR_[a-z_]+: ' <<<"$1" | sed 's/^ *//' | sort -u; }
   for spec in apps:plan:drift prod:plan-prod:drift-prod; do
     IFS=: read -r r p d <<<"$spec"
     want="$(tfvars "$(job plan.yml "$p")")"
-    [ "$(wc -l <<<"$want")" -ge 12 ]
+    [ "$(wc -l <<<"$want")" -ge 8 ]
     [ "$(tfvars "$(job drift.yml "$d")")" = "$want" ]
     for j in "plan-${r}" "apply-${r}"; do
       b="$(job "$A" "$j")"
@@ -251,6 +251,11 @@ tfvars() { grep -E '^ +TF_VAR_[a-z_]+: ' <<<"$1" | sed 's/^ *//' | sort -u; }
       done
     done
   done
+}
+
+@test "no workflow passes TF_VAR_ci_* (the CI identities live in bootstrap), and no env root declares a ci_* variable" {
+  run ! grep -n 'TF_VAR_ci_' "$ROOT"/.github/workflows/*.yml
+  run ! grep -nE '^variable "ci_' "$ROOT"/envs/apps/*.tf "$ROOT"/envs/prod/*.tf
 }
 
 @test "apply.yml: plan jobs use the planner, apply jobs check then use the applier's environment secrets" {

@@ -13,7 +13,14 @@ The key ring, key and bucket have `prevent_destroy`. With `bucket_cmek_enabled =
 default encryption uses the same key. `state_admins` get `roles/storage.objectAdmin` on the bucket
 and `roles/cloudkms.cryptoKeyEncrypterDecrypter` on the key.
 
-Nothing in this repository applies anything automatically. You run every command below yourself.
+It also holds every CI identity of this project (`ci.tf`): the read-only planner `tofu-planner`, moved here from
+`envs/apps` by the import blocks of `imports.tf`, and, with `enable_applier = true`, the applier `tofu-applier` in its
+own pool. Their grants on the state bucket and key are made here, so no CI apply can change them. Setup and secrets:
+[`docs/ci-identity-runbook.md`](../docs/ci-identity-runbook.md); the CI apply flow and its rollout:
+[`docs/operations/ci-applies.md`](../docs/operations/ci-applies.md).
+
+CI never applies this root. You run every command below yourself; a merge that changes it gets a reminder to.
+
 
 ## Prerequisites
 
@@ -31,7 +38,11 @@ cp terraform.tfvars.example terraform.tfvars
 
 The copy is git-ignored; never commit it.
 
-Edit `terraform.tfvars`: at least `project_id` and a globally unique `state_bucket_name`.
+Edit `terraform.tfvars`: at least `project_id`, a globally unique `state_bucket_name`, `project_number`,
+`billing_account` and the four `ci_*` values of the CI identities ([CI identity runbook, section
+2](../docs/ci-identity-runbook.md#2-add-the-variables-to-the-bootstrap)). On a project without a planner, set
+`import_ci_planner = false`. On the `apps` project, whose planner `envs/apps` created, keep the default `true`: the
+plan then imports it ([CI applies, rollout step 2](../docs/operations/ci-applies.md#step-2-the-apps-project-by-hand)).
 
 ## 2. First apply (local state)
 

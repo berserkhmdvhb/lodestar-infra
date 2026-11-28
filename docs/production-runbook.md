@@ -190,17 +190,43 @@ printf '%s\n' "${PROD_PROJECT_NUMBER}"
 
 Expect: `True`, then a 10 to 12 digit number. Nothing that costs money works before billing is on.
 
-✏️ Now that the ID is yours, write the bootstrap's tfvars (whole file, safe to repeat).
+🔍 `bootstrap/prod` also holds production's CI identities (the read-only planner, the applier and the custom role the
+deployers hold), and they are limited to this repository. Read its numeric IDs and its immutable subject prefix:
+
+```bash
+LODESTAR_OWNER_ID="$(gh api "users/${LODESTAR_REPO%%/*}" --jq .id)"
+LODESTAR_REPO_ID="$(gh api "repos/${LODESTAR_REPO}" --jq .id)"
+LODESTAR_SUB_PREFIX="$(gh api "repos/${LODESTAR_REPO}/actions/oidc/customization/sub" --jq '.sub_claim_prefix // empty')"
+printf 'owner_id=%s repo_id=%s sub_claim_prefix=%s\n' "${LODESTAR_OWNER_ID}" "${LODESTAR_REPO_ID}" "${LODESTAR_SUB_PREFIX}"
+```
+
+Expect: two numbers, then `repo:<owner>@<owner-id>/lodestar-infra@<repo-id>`. An empty prefix: build the immutable
+form from the IDs, and know the risk, as in [CI identity runbook section 1](ci-identity-runbook.md#1-this-repositorys-ids-and-subject-prefix):
+`LODESTAR_SUB_PREFIX="repo:${LODESTAR_REPO%%/*}@${LODESTAR_OWNER_ID}/${LODESTAR_REPO#*/}@${LODESTAR_REPO_ID}"`.
+
+✏️ Now that the ID is yours, write the bootstrap's tfvars (whole file, safe to repeat). Both flags are on from the
+start, because production is new: the planner admits `apply.yml` and the applier exists
+([CI applies, rollout step 5](operations/ci-applies.md#step-5-production)).
 
 ```bash
 cat > bootstrap/prod/terraform.tfvars <<EOF
-project_id        = "${PROD_PROJECT_ID}"
-state_bucket_name = "${PROD_PROJECT_ID}-tofu-state"
+project_id           = "${PROD_PROJECT_ID}"
+project_number       = "${PROD_PROJECT_NUMBER}"
+state_bucket_name    = "${PROD_PROJECT_ID}-tofu-state"
+billing_account      = "${BILLING_ACCOUNT}"
+ci_github_repository = "${LODESTAR_REPO}"
+ci_github_owner_id   = "${LODESTAR_OWNER_ID}"
+ci_github_repo_id    = "${LODESTAR_REPO_ID}"
+ci_sub_claim_prefix  = "${LODESTAR_SUB_PREFIX}"
+enable_applier       = true
+planner_admits_apply = true
 EOF
+grep -c '= ""' bootstrap/prod/terraform.tfvars
 git status --porcelain bootstrap/prod
 ```
 
-Expect: no output (the file is git-ignored). If you later change the project ID, run this block again.
+Expect: `0` (no empty value), and nothing from `git status` (the file is git-ignored). If you later change the
+project ID, run both blocks again.
 
 ## 2. The production bootstrap: state bucket and key
 
@@ -212,16 +238,26 @@ depends on `apps`. The full procedure, with the exact `override.tf` files, is in
 
 ### 2.1 The first apply (local state)
 
-✏️ Enables 4 APIs and creates the key ring, the key and the bucket.
+✏️ Enables 7 APIs, creates the key ring, the key and the bucket, and every CI identity of production.
 
 ```bash
 tofu -chdir=bootstrap/prod init
 tofu -chdir=bootstrap/prod plan -out=bootstrap-prod.tfplan
 ```
 
-Expect: `Plan: 7 to add, 0 to change, 0 to destroy.` The 7 are the 4 APIs (Cloud KMS, Cloud Storage, Service Usage,
-Cloud Resource Manager), the key ring, the key and the bucket; this is computed from `bootstrap/prod/main.tf` and the
-module, not read from a run. A different number: stop and paste the plan.
+Expect: `Plan: 39 to add, 0 to change, 0 to destroy.` The 39, all creates, computed from `bootstrap/prod/*.tf` and its
+modules, not read from a run:
+
+| Address | Resources |
+| --- | --- |
+| `google_project_service.apis` | 7: Cloud KMS, Cloud Storage, Service Usage, Cloud Resource Manager, IAM, IAM Credentials, STS |
+| `module.state` | 3: the key ring, the key and the bucket |
+| `module.ci_planner` | 12: the pool `github-infra`, its provider, `tofu-planner`, 2 Workload Identity bindings, 3 project roles, the bucket and key grants, the Cloud Billing API and the billing viewer grant |
+| `module.connect_role` | 1: the custom role every deployer holds (defined here, so CI can grant it but never edit it) |
+| `module.applier[0]` | 16: the pool `github-infra-apply`, its provider, `tofu-applier`, 1 Workload Identity binding, 3 project roles, 6 conditioned IAM-admin roles, the bucket and key grants and 1 billing role |
+
+A different number: stop and paste the plan. A count per address:
+`tofu -chdir=bootstrap/prod show -no-color bootstrap-prod.tfplan | awk '/ will be created$/ {split($2, a, "."); print a[1] "." a[2]}' | sort | uniq -c`.
 
 ✏️
 
@@ -230,9 +266,9 @@ tofu -chdir=bootstrap/prod apply bootstrap-prod.tfplan
 rm -f bootstrap/prod/bootstrap-prod.tfplan
 ```
 
-Expect: `Apply complete! Resources: 7 added, 0 changed, 0 destroyed.` If it fails with `SERVICE_DISABLED` right after an
-API was enabled: wait 2 to 3 minutes, then plan again into a new file (the old file is stale: delete it) and apply
-that. The state is a plain local `terraform.tfstate` until step 2.2.
+Expect: `Apply complete! Resources: 39 added, 0 changed, 0 destroyed.` If it fails with `SERVICE_DISABLED` right after an
+API was enabled (often `cloudbilling.googleapis.com` on a billing grant): wait 2 to 3 minutes, then plan again into a
+new file (the old file is stale: delete it) and apply that. The state is a plain local `terraform.tfstate` until step 2.2.
 
 ### 2.2 Migrate the state into the bucket, encrypted
 
@@ -319,10 +355,11 @@ printf 'owner_id=%s\nrepo_id=%s\nsub_claim_prefix=%s\n' "$(gh api "users/${REPO%
 
 Expect: two numbers, then `repo:<owner>@<owner-id>/<repo>@<repo-id>`. An empty prefix: build the immutable form
 from the IDs, and know the risk, as in [CI identity runbook section 1](ci-identity-runbook.md#1-this-repositorys-ids-and-subject-prefix).
-Use the same block with `REPO="${LODESTAR_REPO}"` for the `ci_github_*` values.
+This repository's own values went into `bootstrap/prod/terraform.tfvars` in step 1: `envs/prod` has no `ci_*`
+variable.
 
 ✏️ Edit `envs/prod/terraform.tfvars` by hand (it was copied from the example in step 0.4): `project_id`,
-`project_number` (`${PROD_PROJECT_NUMBER}`), `billing_account` (`${BILLING_ACCOUNT}`), the `ci_*` values, one entry
+`project_number` (`${PROD_PROJECT_NUMBER}`), `billing_account` (`${BILLING_ACCOUNT}`), one entry
 in `services` per service hosted in production, and the two state values printed here:
 
 ```bash
@@ -360,19 +397,18 @@ The L4.3 report counted 51 resources for 2 services (one with 1 secret key, one 
 | `node_sa` | 2 | once per root |
 | `gke` | 2: the cluster and its node pool | once per root |
 | `gke_secrets_key` | 3: key ring, key, the GKE service agent's grant | once per root |
-| `connect_role` | 1: the custom role every deployer holds | once per root |
-| `ci_planner` | 12 | once per root |
 | `platform_secrets` | 2: the tunnel token container and its grant | once per root |
 | `budget` | 1 | once per root |
 | `github_wif["<key>"]` | 9 each: 5 for the deploy identity and 4 for the drift reader (L4.8) | per service |
 | `secrets["<key>"]` | 1 each (the conditional grant) plus 1 per secret key | per service, per key |
 
-The fixed part is 9 + 4 + 2 + 2 + 3 + 1 + 12 + 2 + 1 = 36. With S services and K secret keys in total:
+The custom role and the CI planner (13 of the report's resources) now live in `bootstrap/prod` (step 2). The fixed
+part is 9 + 4 + 2 + 2 + 3 + 2 + 1 = 23. With S services and K secret keys in total:
 
-`N = 36 + 10 * S + K`
+`N = 23 + 10 * S + K`
 
-Check against the report: S = 2, K = 3 gives 36 + 20 + 3 = 59 (51 before the drift readers of L4.8). For three services with 1, 2 and 1 keys, S = 3 and
-K = 4, so N = 36 + 30 + 4 = 70. This count is derived from the report's inventory, not read from a run: if the
+Check against the report: S = 2, K = 3 gives 23 + 20 + 3 = 46 (51 before the drift readers of L4.8 and the move of
+those 13). For three services with 1, 2 and 1 keys, S = 3 and K = 4, so N = 23 + 30 + 4 = 57. This count is derived from the report's inventory, not read from a run: if the
 number of your plan differs, compare the per-module counts below before deciding; only a destroy or a replace is a
 hard stop (3.4).
 
@@ -381,7 +417,7 @@ hard stop (3.4).
 ```bash
 S="$(printf 'length(var.services)' | tofu -chdir=envs/prod console)"
 K="$(printf 'length(flatten([for s in values(var.services) : s.secret_keys]))' | tofu -chdir=envs/prod console)"
-printf 'S=%s K=%s N=%s\n' "${S}" "${K}" "$(( 36 + 10 * S + K ))"
+printf 'S=%s K=%s N=%s\n' "${S}" "${K}" "$(( 23 + 10 * S + K ))"
 ```
 
 Expect: your S and K, and N equal to the `Plan: N to add` of 3.2. If they differ:
@@ -412,6 +448,10 @@ Wait times: the APIs take about a minute to propagate; a regional cluster takes 
 and its node pool a few more, so the whole apply takes about 15 to 25 minutes. Do not interrupt it. These times are
 estimates, not promises.
 
+This first build is applied by hand, here: CI applies of production start after it
+([CI applies, rollout step 5](operations/ci-applies.md#step-5-production)). Every later change to `envs/prod` is a
+merge, then your approval of the run; until that step is done, these by-hand commands stay valid.
+
 ✏️ Creates the production infrastructure and starts billing.
 
 ```bash
@@ -438,8 +478,8 @@ that file. The known first-apply pitfalls, all of them waits for propagation, so
   minutes and run again.
 - `Identity Pool does not exist` on an External Secrets grant: the cluster's pool `<project>.svc.id.goog` appears only
   once the cluster is up; run again once the cluster exists (the code orders the grants after the cluster).
-- `SERVICE_DISABLED` for `cloudbilling.googleapis.com` on a billing-account grant: the `ci_planner` module enables the
-  Cloud Billing API; wait 2 to 3 minutes and run again.
+- `SERVICE_DISABLED` for `cloudbilling.googleapis.com` on the budget: `bootstrap/prod`'s planner enables the Cloud
+  Billing API (step 2.1); wait 2 to 3 minutes and run again.
 
 ✏️ Delete the plan file.
 
@@ -471,6 +511,10 @@ Why: `plan-prod` and `drift-prod` plan `envs/prod` with its own read-only planne
 can read production state. Follow [CI identity runbook, section 9](ci-identity-runbook.md#9-production-planner)
 in full, with `LODESTAR_REPO` from your env file and `GH_REPO` unset: the 12 secrets and 2 variables, the first
 drift run and the public-log identifier scan. Do not copy its commands here.
+
+In the same sitting, set the applier's two secrets of the environment `infra-apply-prod`
+([CI applies, rollout step 5](operations/ci-applies.md#step-5-production), item 3): once `APPLY_ENABLED` is `true`,
+the next merge that touches production waits for your approval and needs them.
 
 Expect (from that section): `gh secret list` shows 12 `TF_PROD_*` secrets and `gh variable list` shows 2; the run
 `Drift envs/prod` succeeds and its summary says `No changes.`; the log scan prints `0`. A permission error right after
@@ -1059,7 +1103,8 @@ A short list; nothing here has been run.
 - **`prevent_destroy`** on the production state key ring, key and bucket (`bootstrap/prod`), and on the secrets key
   ring and key (`envs/prod`): a plan that would destroy them fails. Cloud KMS keeps key names and never fully
   deletes a ring. Never remove the protection to "clean up".
-- **To undo a bad `envs/prod` apply** that has not served traffic: fix the code and apply a reviewed plan. A destroy
+- **To undo a bad `envs/prod` apply** that has not served traffic: fix the code and apply a reviewed plan (once CI
+  applies production, a revert PR, merged and approved). A destroy
   of anything is a hard stop that needs your explicit review.
 - **Teardown order, if it is ever needed:**
   1. Remove the workloads and the Cloudflare routes and tunnel (no traffic first).
@@ -1086,4 +1131,4 @@ A short list; nothing here has been run.
 | a kubectl or helm command lands in `apps` | `KUBECONFIG` points at the `apps` file, or `~/gke-setup.env` was sourced in this terminal | `export KUBECONFIG="${PROD_KUBECONFIG}"`, check `kubectl config current-context`, and open a new terminal if `~/gke-setup.env` was sourced |
 | a `gcloud` command acts on the `apps` project | the project was not named and the default project is `apps` | pass `--project "${PROD_PROJECT_ID}"` to every `gcloud` command |
 | `gke-gcloud-auth-plugin not found` | the auth plugin is not installed | install it (ops 1.1) |
-| `Error acquiring the state lock`, or the backend refuses to initialise | an interrupted run left the lock, or `bootstrap/prod/override.tf` or the tfvars `state_*` values are wrong | read the lock ID in the message; check the bucket and key values; unlock with `tofu -chdir=envs/prod force-unlock <id>` only when no run is active |
+| `Error acquiring the state lock`, or the backend refuses to initialise | an interrupted run left the lock, or `bootstrap/prod/override.tf` or the tfvars `state_*` values are wrong | read the lock ID in the message; check the bucket and key values; unlock with `tofu -chdir=envs/prod force-unlock <id>` only when no run is active (a lock left by CI: [CI applies, section 7](operations/ci-applies.md#7-force-unlock-break-glass)) |

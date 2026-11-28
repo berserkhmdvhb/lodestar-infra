@@ -273,6 +273,17 @@ provider that admits only `drift.yml` on `main` in `drift-<env>`, a service acco
 subject, and the cluster-connect role the deployer holds (never a write role). Production's drift identity is
 per service in `envs/prod` (production runbook, step 9).
 
+**The env file's variables.** The blocks below read `PROJECT_ID`, `PROJECT_NUMBER`, `SUB_PREFIX` and `GH_REPO` from
+`~/gke-setup.env`; [the env file table](README.md#the-env-file-and-the-private-folder) lists each one and the section
+that sets it. Check them with `printf '%s\n' "${PROJECT_ID}" "${PROJECT_NUMBER}" "${SUB_PREFIX}" "${GH_REPO}"` after
+`source ~/gke-setup.env`: four non-empty lines.
+
+**Applying it.** The imports below stay by hand. Once CI applies are live
+([CI applies, rollout step 4](ci-applies.md#step-4-the-first-real-run)), the plan and apply of these identities are a
+merge, then your approval of the run; it changes `gcp-github-wif`, so the run needs `allow_identity_change` and
+`allow_privileged_iam` ([CI applies, section 3](ci-applies.md#3-dry-runs-and-the-allow-inputs)). Until then the
+by-hand commands below stay valid.
+
 🔍 First, look for drift identities made by hand (template guide 12.6, parts 1 and 2). Names only, nothing changes.
 If any exists, the apply below stops partway with `409 already exists`, even though the plan says `8 to add`:
 
@@ -316,7 +327,13 @@ Expect: `Plan: 8 to add, 0 to change, 0 to destroy.` and 8 lines `will be create
 `module.github_wif.google_iam_workload_identity_pool_provider.drift["<env>"]`,
 `module.github_wif.google_service_account.drift["<env>"]`,
 `module.github_wif.google_service_account_iam_member.drift["<env>"]` and
-`module.github_wif.google_project_iam_member.drift["<env>"]`. Any change or destroy: stop, do not apply.
+`module.github_wif.google_project_iam_member.drift["<env>"]`. Any change or destroy: stop, do not apply, and delete
+the plan file (`rm -f envs/apps/drift.tfplan`).
+
+**Why the plan file is deleted after use.** A saved plan is applied once: after its apply (or any other change to the
+state) it is stale, and OpenTofu refuses it, so keeping it only invites a confusing second apply. It is also a copy
+of the planned values on your disk (encrypted with the state key, but still state data), and `*.tfplan` must never
+reach Git. Plan again whenever you need a new one.
 
 ✏️ Apply the reviewed plan, then check the next plan.
 
@@ -327,6 +344,13 @@ tofu -chdir=envs/apps plan -detailed-exitcode
 ```
 
 Expect: `Apply complete! Resources: 8 added, 0 changed, 0 destroyed.`, then `No changes.` (exit code 0).
+
+**The `remove_default_node_pool` warning.** Every plan of `envs/apps`, this verify plan included, prints a
+`Warning: Argument is deprecated` block for `remove_default_node_pool = true` in `modules/gcp-gke/main.tf`
+(`with module.gke.google_container_cluster.this`, "On newer cluster versions (1.36.4-gke.1469000+) omit
+initial_node_count and node_config ..."). It is expected and changes nothing: the cluster ignores that argument after
+creation, and the warning stays until the module moves to the node-pool-free form
+([module README](../../modules/gcp-gke/README.md)). Only a `Plan:` line or a resource change counts.
 
 ✏️ Create each `drift-<env>` GitHub environment (no required reviewers, so the weekly run never waits; deployments
 limited to `main`, the one ref the providers admit), then set its variables from the outputs. Only these two creation
@@ -368,6 +392,39 @@ the apply did not finish; `nothing for <env>: skipped` means that environment ha
 `EDGE_DOMAIN` is not set yet (set it first, then rerun). Nothing is set in either case. `EDGE_DOMAIN` is copied
 from the deploy environment of the same name, so a drift render sees the host names the deploy rendered.
 
+🔍 **Check the variable names afterwards** (names only; nothing changes). Same terminal as the block above, so
+`APP_REPO` is still set:
+
+```bash
+for env in dev qa; do
+  printf 'drift-%s: %s\n' "${env}" "$(gh variable list --env "drift-${env}" -R "${APP_REPO}" | cut -f1 | sort | tr '\n' ' ')"
+done
+```
+
+Expect: `drift-dev: DRIFT_SA DRIFT_WIF_PROVIDER EDGE_DOMAIN ` and the same line for `drift-qa`. A missing name: run the
+block above again for that environment. An empty line: the environment doesn't exist yet.
+
 Turn the check on only after the first deploy of each environment, as the template's guide says: set the repository
 variable `DRIFT_ENABLED` to `true` then (template guide 12.6, part 4). Until it is set, the weekly run skips each
 environment and stays green. Production is not part of this step: its readers come from `envs/prod`.
+
+**How to undo.** First unset `DRIFT_ENABLED` in the template repository, so no run uses the identities. Then remove
+them in code: `enable_drift = false` (or drop an environment from `drift_environments`) in `envs/apps/main.tf`. Its
+plan must show only the 4 destroys per environment listed above (`Plan: 0 to add, 0 to change, 8 to destroy.` for
+both), the one destroy this step allows; it goes by hand like the apply above, or, once CI applies are live, by a
+manual run with `allow_destroy`, `allow_identity_change` and `allow_privileged_iam`
+([CI applies, section 3](ci-applies.md#3-dry-runs-and-the-allow-inputs)). A destroyed provider ID stays reserved for
+about 30 days, so a later re-create needs an undelete and an import (above). Last, delete the GitHub environments:
+
+✏️ Deletes `drift-dev` and `drift-qa` in the template repository, with their variables.
+
+```bash
+source ~/gke-setup.env
+APP_REPO="${GH_REPO}"
+unset GH_REPO
+for env in dev qa; do
+  gh api -X DELETE "repos/${APP_REPO}/environments/drift-${env}" && printf 'deleted drift-%s\n' "${env}"
+done
+```
+
+Expect: `deleted drift-dev` and `deleted drift-qa`. A `404` means that environment was never created.
