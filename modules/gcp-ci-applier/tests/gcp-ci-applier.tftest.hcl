@@ -348,3 +348,42 @@ run "grantable_roles_reject_overlap_with_iam_admin_roles" {
 
   expect_failures = [var.grantable_roles]
 }
+
+run "resource_condition_on_a_project_role_is_exact" {
+  command = plan
+
+  variables {
+    resource_conditions = { "roles/container.admin" = "resource.name.startsWith('projects/your-project-id/locations/europe-west1/clusters/apps')" }
+  }
+
+  assert {
+    condition = (
+      one(google_project_iam_member.applier["roles/container.admin"].condition).expression == "(resource.name.startsWith('projects/your-project-id/locations/europe-west1/clusters/apps'))"
+      && length(google_project_iam_member.applier["roles/compute.networkAdmin"].condition) == 0
+    )
+    error_message = "a project role with a resource condition gets exactly that expression; the others stay unconditioned"
+  }
+}
+
+run "resource_condition_on_an_iam_admin_role_is_ANDed_with_the_grant_limit" {
+  command = plan
+
+  variables {
+    resource_conditions = { "roles/resourcemanager.projectIamAdmin" = "resource.type == 'cloudresourcemanager.googleapis.com/Project'" }
+  }
+
+  assert {
+    condition     = one(google_project_iam_member.applier_iam_admin["roles/resourcemanager.projectIamAdmin"].condition).expression == "(resource.type == 'cloudresourcemanager.googleapis.com/Project') && api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['roles/viewer', 'roles/container.admin'])"
+    error_message = "both clauses, the resource one first"
+  }
+}
+
+run "resource_conditions_reject_an_unknown_role" {
+  command = plan
+
+  variables {
+    resource_conditions = { "roles/viewer" = "true" }
+  }
+
+  expect_failures = [var.resource_conditions]
+}

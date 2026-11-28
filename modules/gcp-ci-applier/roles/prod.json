@@ -1,0 +1,34 @@
+{
+  "project_roles": [
+    "roles/container.clusterAdmin",
+    "roles/iam.roleAdmin",
+    "roles/iam.serviceAccountUser",
+    "roles/serviceusage.serviceUsageAdmin"
+  ],
+  "iam_admin_roles": [
+    "roles/cloudkms.admin",
+    "roles/compute.networkAdmin",
+    "roles/iam.serviceAccountAdmin",
+    "roles/iam.workloadIdentityPoolAdmin",
+    "roles/resourcemanager.projectIamAdmin",
+    "roles/secretmanager.admin"
+  ],
+  "grantable_roles": [
+    "projects/${project_id}/roles/gkeDnsConnect",
+    "roles/cloudkms.cryptoKeyEncrypterDecrypter",
+    "roles/container.clusterViewer",
+    "roles/container.defaultNodeServiceAccount",
+    "roles/iam.workloadIdentityUser",
+    "roles/logging.logWriter",
+    "roles/monitoring.metricWriter",
+    "roles/monitoring.viewer",
+    "roles/secretmanager.secretAccessor",
+    "roles/stackdriver.resourceMetadata.writer"
+  ],
+  "billing_roles": [
+    "roles/billing.costsManager"
+  ],
+  "resource_conditions": {
+    "roles/cloudkms.admin": "(resource.type == 'cloud.googleapis.com/Location' && resource.name == 'projects/${project_id}/locations/${region}') || (resource.type == 'cloudkms.googleapis.com/KeyRing' && resource.name == 'projects/${project_id}/locations/${region}/keyRings/prod-gke') || (resource.type == 'cloudkms.googleapis.com/CryptoKey' && resource.name.startsWith('projects/${project_id}/locations/${region}/keyRings/prod-gke/cryptoKeys/')) || (resource.type == 'cloudkms.googleapis.com/CryptoKeyVersion' && resource.name.startsWith('projects/${project_id}/locations/${region}/keyRings/prod-gke/cryptoKeys/'))"
+  }
+}

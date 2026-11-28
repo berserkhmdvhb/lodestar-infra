@@ -135,6 +135,17 @@ variable "grantable_roles" {
   }
 }
 
+variable "resource_conditions" {
+  type        = map(string)
+  description = "Per role, a CEL expression on resource.type/resource.name that limits the binding to this root's resources."
+  default     = {}
+
+  validation {
+    condition     = length(setsubtract(toset(keys(var.resource_conditions)), setunion(toset(var.project_roles), toset(var.iam_admin_roles)))) == 0
+    error_message = "Every resource_conditions key must be a role in project_roles or iam_admin_roles."
+  }
+}
+
 variable "state_bucket" {
   type        = string
   description = "State bucket; the applier gets object admin on it (for the lock)."

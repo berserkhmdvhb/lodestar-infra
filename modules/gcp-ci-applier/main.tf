@@ -54,16 +54,26 @@ resource "google_service_account_iam_member" "wif" {
   member             = "principal://iam.googleapis.com/${local.pool_name}/subject/${var.sub_claim_prefix}:environment:infra-apply-${var.root}"
 }
 
-# Roles without IAM-granting power.
+# Roles without IAM-granting power; a role in resource_conditions is limited to the resources it names.
 resource "google_project_iam_member" "applier" {
   for_each = toset(var.project_roles)
 
   project = var.project_id
   role    = each.value
   member  = "serviceAccount:${google_service_account.applier.email}"
+
+  dynamic "condition" {
+    for_each = contains(keys(var.resource_conditions), each.value) ? [var.resource_conditions[each.value]] : []
+
+    content {
+      title       = "own-resources-only"
+      description = "Only the resources of this root."
+      expression  = "(${condition.value})"
+    }
+  }
 }
 
-# Roles that can change IAM: each binding may only grant the allowed roles.
+# Roles that can change IAM: each binding may only grant the allowed roles, and only on its resources if scoped.
 resource "google_project_iam_member" "applier_iam_admin" {
   for_each = toset(var.iam_admin_roles)
 
@@ -74,7 +84,7 @@ resource "google_project_iam_member" "applier_iam_admin" {
   condition {
     title       = "grant-only-allowed-roles"
     description = "May grant or revoke only the roles the roots use."
-    expression  = "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly([${local.grantable_cel}])"
+    expression  = "${contains(keys(var.resource_conditions), each.value) ? "(${var.resource_conditions[each.value]}) && " : ""}api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly([${local.grantable_cel}])"
   }
 }
 

@@ -11,14 +11,18 @@ provider. One pool per trust boundary closes that.
   `<sub_claim_prefix>:environment:infra-apply-<root>`, so only a job that passed the environment's approval gate.
 - `project_roles` are bound as they are. Each `iam_admin_roles` binding carries an IAM condition,
   `modifiedGrantsByRole ... hasOnly([grantable_roles])`, so it can grant or revoke only those roles.
+- A role named in `resource_conditions` is limited to the resources its CEL names: `(<cel>)` on a project role,
+  `(<cel>) && <the grant limit>` on an IAM admin role. Each root's lists are in `roles/<root>.json`
+  ([`docs/operations/ci-applier-roles.md`](../../docs/operations/ci-applier-roles.md) says why).
 - `roles/storage.objectAdmin` on the state bucket (the lock), `roles/cloudkms.cryptoKeyEncrypterDecrypter` on the
   state key, and `billing_roles` (may be empty) on the billing account. Never Owner or Editor.
 
 Inputs: `project_id`, `project_number`, `github_repository`, `github_owner_id`, `github_repo_id`,
 `sub_claim_prefix`, `root` (`apps` or `prod`), `project_roles`, `iam_admin_roles`, `grantable_roles`,
-`state_bucket`, `state_kms_key_id`, `billing_account`, `billing_roles`; optional `pool_id` (`github-infra-apply`), `pool_display_name` and
+`state_bucket`, `state_kms_key_id`, `billing_account`, `billing_roles`; optional `resource_conditions` (`{}`), `pool_id` (`github-infra-apply`), `pool_display_name` and
 `provider_id` (`lodestar-infra-apply-<root>`). Outputs: `applier_workload_identity_provider`,
 `applier_service_account`, `applier_attribute_condition`.
 
 Validations: no `roles/owner` or `roles/editor` in any role list; `project_roles` and `iam_admin_roles` must not overlap;
-`grantable_roles` must be non-empty when `iam_admin_roles` is; `pool_id` and `provider_id` match `^[a-z0-9-]{4,32}$`.
+`grantable_roles` must be non-empty when `iam_admin_roles` is; every `resource_conditions` key is in `project_roles` or
+`iam_admin_roles`; `pool_id` and `provider_id` match `^[a-z0-9-]{4,32}$`.
