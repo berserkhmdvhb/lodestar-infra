@@ -10,11 +10,20 @@
 #   deletion-protection  deletion_protection going from true to false;
 #   privileged-iam       an IAM member, binding or policy (any scope) created, changed or deleted with a role in
 #                        scripts/ci-privileged-roles.txt; a project-level roles/secretmanager.secretAccessor grant
-#                        without a condition; any change to the types in PRIVILEGED_TYPES below (audit config,
-#                        custom roles, Principal Access Boundary, and docs/operations/ci-applier-roles.md
-#                        "Not enforced by IAM");
+#                        without a condition; any change to a type in $types below: the grants that
+#                        modifiedGrantsByRole can't limit (docs/operations/ci-applier-roles.md, "Not enforced by IAM"):
+#                          google_service_account_iam_*   item 1, service-account-level IAM (no resource scoping)
+#                          google_service_account_key     item 1, a credential for a service account
+#                          google_billing_account_iam_*   item 3, Billing has no resource attributes
+#                          google_project_iam_audit_config  item 4, audit config
+#                          google_{project,organization}_iam_custom_role  a custom role can carry any permission
+#                                                         ("Set limits on granting roles" in the same doc)
+#                          google_iam_principal_access_boundary_policy, google_iam_{projects,folders,organizations}_
+#                          policy_binding                  item 8, Principal Access Boundary
+#                        A service account itself, google_project_service (disabling is a delete, caught by
+#                        destroy) and budgets are not privileged;
 #   identity             any change under a modules/gcp-github-wif call (and, defensively, gcp-ci-planner and
-#                        gcp-ci-applier).
+#                        gcp-ci-applier), and any google_iam_workload_identity_pool or _provider anywhere (item 1).
 # A role that is unknown at plan time counts as privileged and is printed as "(unknown role)".
 # Only addresses, actions and role names from the list are printed, never an attribute value; every line goes
 # through redact() (scripts/lib-redact.sh). If the JSON can't be read, a fixed message is printed and it exits 1.
@@ -40,14 +49,15 @@ hits="$(jq -r --rawfile roles "$here/ci-privileged-roles.txt" '
   ($roles | split("\n") | map(select(length > 0))) as $priv
   | [(.configuration.root_module.module_calls // {}) | calls("")] as $wif
   | [
-      "google_project_iam_audit_config", "google_project_iam_custom_role", "google_organization_iam_custom_role",
+      "google_service_account_iam_member", "google_service_account_iam_binding", "google_service_account_iam_policy",
+      "google_service_account_key",
+      "google_billing_account_iam_member", "google_billing_account_iam_binding", "google_billing_account_iam_policy",
+      "google_project_iam_audit_config",
+      "google_project_iam_custom_role", "google_organization_iam_custom_role",
       "google_iam_principal_access_boundary_policy", "google_iam_projects_policy_binding",
-      "google_iam_folders_policy_binding", "google_iam_organizations_policy_binding",
-      "google_service_account", "google_service_account_iam_member", "google_service_account_iam_binding",
-      "google_service_account_iam_policy", "google_iam_workload_identity_pool",
-      "google_iam_workload_identity_pool_provider", "google_project_service", "google_billing_budget",
-      "google_kms_key_handle"
+      "google_iam_folders_policy_binding", "google_iam_organizations_policy_binding"
     ] as $types
+  | ["google_iam_workload_identity_pool", "google_iam_workload_identity_pool_provider"] as $idtypes
   | (.resource_changes // [])[]
   | select(.change.actions | . != ["no-op"] and . != ["read"])
   | .address as $addr | .type as $t | (.change.actions | join(", ")) as $a
@@ -58,7 +68,7 @@ hits="$(jq -r --rawfile roles "$here/ci-privileged-roles.txt" '
   | [
       (if (.change.actions | index("delete")) then ["destroy"] else empty end),
       (if $b.deletion_protection == true and $f.deletion_protection == false then ["deletion-protection"] else empty end),
-      ((.module_address // "" | strip) as $ma | if any($wif[]; $ma == . or ($ma | startswith(. + "."))) then ["identity"] else empty end),
+      ((.module_address // "" | strip) as $ma | if any($wif[]; $ma == . or ($ma | startswith(. + "."))) or ($idtypes | index($t)) then ["identity"] else empty end),
       (if ($types | index($t)) then ["privileged-iam"] else empty end),
       (if ($t | test("^google_.+_iam_(member|binding|policy)$")) then
         ( [ if $pol then ($pb, $pf | if . == "bad" then "(unknown role)" else (.bindings[]?.role) end)

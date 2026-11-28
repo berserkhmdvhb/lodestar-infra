@@ -103,19 +103,49 @@ hit() {
   grep -qxF -- '- `allow_destroy` used' "$S"
 }
 
-@test "every not-enforced resource type and PAB type fires privileged-iam on any change" {
-  for t in google_organization_iam_custom_role google_iam_principal_access_boundary_policy \
-    google_iam_projects_policy_binding google_iam_folders_policy_binding google_iam_organizations_policy_binding \
-    google_service_account google_service_account_iam_member google_iam_workload_identity_pool \
-    google_iam_workload_identity_pool_provider google_project_service google_billing_budget google_kms_key_handle; do
-    jq --arg t "$t" '.resource_changes = [{address: "\($t).x", type: $t,
-      change: {actions: ["update"], before: {v: "SENTINEL-VALUE-DO-NOT-PRINT"}, after: {v: "SENTINEL-VALUE-DO-NOT-PRINT"}}}]' \
-      "$FX/clean.json" > "$BATS_TEST_TMPDIR/t.json"
-    run "$SCRIPT" "$BATS_TEST_TMPDIR/t.json" "$S"
+# one_change <type>: a plan with one update of <type>.x, written to $BATS_TEST_TMPDIR/t.json
+one_change() {
+  jq --arg t "$1" --arg a "${2:-update}" '.resource_changes = [{address: "\($t).x", type: $t,
+    change: {actions: [$a], before: {v: "SENTINEL-VALUE-DO-NOT-PRINT"}, after: {v: "SENTINEL-VALUE-DO-NOT-PRINT"}}}]' \
+    "$FX/clean.json" > "$BATS_TEST_TMPDIR/t.json"
+}
+
+@test "every type-level privileged entry fires privileged-iam on any change" {
+  for t in google_service_account_iam_member google_service_account_iam_binding google_service_account_iam_policy \
+    google_service_account_key google_billing_account_iam_member google_billing_account_iam_binding \
+    google_billing_account_iam_policy google_project_iam_audit_config google_project_iam_custom_role \
+    google_organization_iam_custom_role google_iam_principal_access_boundary_policy \
+    google_iam_projects_policy_binding google_iam_folders_policy_binding google_iam_organizations_policy_binding; do
+    one_change "$t"
+    run --separate-stderr "$SCRIPT" "$BATS_TEST_TMPDIR/t.json" "$S"
     [ "$status" -eq 3 ]
     grep -qxF -- "- privileged-iam: \`$t.x\` (update)" <<<"$output"
+    run ! grep -q SENTINEL <<<"$output$stderr"
+    ALLOW_PRIVILEGED_IAM=true run "$SCRIPT" "$BATS_TEST_TMPDIR/t.json" "$S"
+    [ "$status" -eq 0 ]
   done
   run ! grep -q SENTINEL "$S"
+}
+
+@test "a workload identity pool or provider anywhere fires identity" {
+  for t in google_iam_workload_identity_pool google_iam_workload_identity_pool_provider; do
+    one_change "$t"
+    run "$SCRIPT" "$BATS_TEST_TMPDIR/t.json" "$S"
+    [ "$status" -eq 3 ]
+    grep -qxF -- "- identity: \`$t.x\` (update)" <<<"$output"
+    ALLOW_IDENTITY_CHANGE=true run "$SCRIPT" "$BATS_TEST_TMPDIR/t.json" "$S"
+    [ "$status" -eq 0 ]
+  done
+  run ! grep -q SENTINEL "$S"
+}
+
+@test "a service account, a project service and a budget created pass with no allow_* set" {
+  for t in google_service_account google_project_service google_billing_budget; do
+    one_change "$t" create
+    run "$SCRIPT" "$BATS_TEST_TMPDIR/t.json" "$S"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+  done
 }
 
 @test "the privileged role list holds the design 5.4 roles and the not-enforced roles" {
