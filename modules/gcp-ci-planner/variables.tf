@@ -94,6 +94,6 @@ variable "provider_display_name" {
 
 variable "admits_apply" {
   type        = bool
-  description = "Also admit the push event and apply.yml on refs/heads/main (for the applier provider in the same pool). Pull request refs are never admitted for apply.yml."
+  description = "Also admit apply.yml on refs/heads/main with push or workflow_dispatch, as a second exact clause, and pin the subject to this provider's own two subjects. Pull request refs are never admitted for apply.yml."
   default     = false
 }

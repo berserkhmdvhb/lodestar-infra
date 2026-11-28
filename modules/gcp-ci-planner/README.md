@@ -20,4 +20,4 @@ application deploy workflows) and creates its own pool (`github-infra`) and prov
 
 Inputs: `project_id`, `project_number`, `github_repository`, `github_owner_id`, `github_repo_id`,
 `sub_claim_prefix`, `state_bucket`, `state_kms_key_id`, `billing_account` (all required), `pool_id`,
-`provider_id`, `admits_apply` (default false: also admit `push` and `apply.yml` on `refs/heads/main`) and display names. Outputs: `ci_workload_identity_provider`, `ci_service_account`, `pool_id`.
+`provider_id`, `admits_apply` (default false: also admit `apply.yml` on `refs/heads/main` with `push` or `workflow_dispatch`, as a second exact clause, and pin `assertion.sub` to the planner's two subjects) and display names. Outputs: `ci_workload_identity_provider`, `ci_service_account`.

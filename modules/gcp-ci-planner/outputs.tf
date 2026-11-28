@@ -17,8 +17,3 @@ output "ci_wif_members" {
   description = "The principals that may impersonate the planner."
   value       = sort([for m in google_service_account_iam_member.wif : m.member])
 }
-
-output "pool_id" {
-  description = "ID of the workload identity pool (the applier's provider lives in it)."
-  value       = google_iam_workload_identity_pool.ci.workload_identity_pool_id
-}

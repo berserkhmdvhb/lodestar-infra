@@ -11,11 +11,18 @@ locals {
   grantable_cel = join(", ", [for r in var.grantable_roles : "'${r}'"])
 }
 
-# The pool is created by gcp-ci-planner (same pool id); this module only adds a provider to it.
+# Its own pool: a principal:// member belongs to the pool, so sharing the planner's pool would let a planner token
+# (pull request jobs naming this environment) match the applier's member.
+resource "google_iam_workload_identity_pool" "applier" {
+  project                   = var.project_id
+  workload_identity_pool_id = var.pool_id
+  display_name              = var.pool_display_name
+}
+
 resource "google_iam_workload_identity_pool_provider" "applier" {
   # checkov:skip=CKV_GCP_125:the condition pins the immutable owner ID and repository ID plus the workflow file, which is stricter than the repository-name check
   project                            = var.project_id
-  workload_identity_pool_id          = var.pool_id
+  workload_identity_pool_id          = google_iam_workload_identity_pool.applier.workload_identity_pool_id
   workload_identity_pool_provider_id = local.provider_id
   display_name                       = "GitHub OIDC (infra apply ${var.root})"
   attribute_condition                = local.attribute_condition

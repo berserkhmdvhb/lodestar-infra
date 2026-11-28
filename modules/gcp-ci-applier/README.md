@@ -1,7 +1,9 @@
 # gcp-ci-applier
 
-The keyless identity that applies a reviewed plan from CI (`apply.yml`). It adds a provider to the pool
-`github-infra`, which `gcp-ci-planner` creates (call the planner with `admits_apply = true` in the same root).
+The keyless identity that applies a reviewed plan from CI (`apply.yml`). It has its **own pool**
+(`github-infra-apply`), never the planner's. A `principal://` member belongs to the pool, not to one provider, so in a
+shared pool a pull request job naming the environment could mint the applier's principal through the planner's
+provider. One pool per trust boundary closes that.
 
 - The provider condition pins the owner ID and repository ID, the events `push` and `workflow_dispatch`, and
   `job_workflow_ref` exactly `<owner>/<repo>/.github/workflows/apply.yml@refs/heads/main` (dots escaped).
@@ -14,6 +16,9 @@ The keyless identity that applies a reviewed plan from CI (`apply.yml`). It adds
 
 Inputs: `project_id`, `project_number`, `github_repository`, `github_owner_id`, `github_repo_id`,
 `sub_claim_prefix`, `root` (`apps` or `prod`), `project_roles`, `iam_admin_roles`, `grantable_roles`,
-`state_bucket`, `state_kms_key_id`, `billing_account`, `billing_roles`; optional `pool_id` (`github-infra`) and
+`state_bucket`, `state_kms_key_id`, `billing_account`, `billing_roles`; optional `pool_id` (`github-infra-apply`), `pool_display_name` and
 `provider_id` (`lodestar-infra-apply-<root>`). Outputs: `applier_workload_identity_provider`,
 `applier_service_account`, `applier_attribute_condition`.
+
+Validations: no `roles/owner` or `roles/editor` in any role list; `project_roles` and `iam_admin_roles` must not overlap;
+`grantable_roles` must be non-empty when `iam_admin_roles` is; `pool_id` and `provider_id` match `^[a-z0-9-]{4,32}$`.

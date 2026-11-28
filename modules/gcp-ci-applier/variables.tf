@@ -55,8 +55,19 @@ variable "sub_claim_prefix" {
 
 variable "pool_id" {
   type        = string
-  description = "ID of the workload identity pool created by gcp-ci-planner."
-  default     = "github-infra"
+  description = "ID of the applier's own workload identity pool (never the planner's)."
+  default     = "github-infra-apply"
+
+  validation {
+    condition     = can(regex("^[a-z0-9-]{4,32}$", var.pool_id))
+    error_message = "pool_id must be 4 to 32 characters: lowercase letters, digits and hyphens."
+  }
+}
+
+variable "pool_display_name" {
+  type        = string
+  description = "Display name of the applier's workload identity pool."
+  default     = "GitHub Actions (infra apply)"
 }
 
 variable "root" {
@@ -72,11 +83,26 @@ variable "root" {
 variable "project_roles" {
   type        = list(string)
   description = "Project roles without IAM-granting power, derived from the resource types the root manages."
+
+  validation {
+    condition     = !contains(var.project_roles, "roles/owner") && !contains(var.project_roles, "roles/editor")
+    error_message = "project_roles must not contain roles/owner or roles/editor."
+  }
+
+  validation {
+    condition     = length(setintersection(toset(var.project_roles), toset(var.iam_admin_roles))) == 0
+    error_message = "A role in iam_admin_roles must not also be in project_roles (the unconditioned binding would win)."
+  }
 }
 
 variable "iam_admin_roles" {
   type        = list(string)
   description = "Project roles that can change IAM; each binding is limited by a condition to grantable_roles."
+
+  validation {
+    condition     = !contains(var.iam_admin_roles, "roles/owner") && !contains(var.iam_admin_roles, "roles/editor")
+    error_message = "iam_admin_roles must not contain roles/owner or roles/editor."
+  }
 }
 
 variable "grantable_roles" {
@@ -86,6 +112,16 @@ variable "grantable_roles" {
   validation {
     condition     = alltrue([for r in var.grantable_roles : can(regex("^[A-Za-z0-9_./-]+$", r))])
     error_message = "grantable_roles may only contain letters, digits and _ . / -."
+  }
+
+  validation {
+    condition     = !contains(var.grantable_roles, "roles/owner") && !contains(var.grantable_roles, "roles/editor")
+    error_message = "grantable_roles must not contain roles/owner or roles/editor."
+  }
+
+  validation {
+    condition     = length(var.grantable_roles) > 0 || length(var.iam_admin_roles) == 0
+    error_message = "grantable_roles must not be empty when iam_admin_roles is not."
   }
 }
 
@@ -107,10 +143,20 @@ variable "billing_account" {
 variable "billing_roles" {
   type        = list(string)
   description = "Roles on the billing account (may be empty)."
+
+  validation {
+    condition     = !contains(var.billing_roles, "roles/owner") && !contains(var.billing_roles, "roles/editor")
+    error_message = "billing_roles must not contain roles/owner or roles/editor."
+  }
 }
 
 variable "provider_id" {
   type        = string
   description = "ID of the applier OIDC provider (default lodestar-infra-apply-<root>)."
   default     = null
+
+  validation {
+    condition     = var.provider_id == null || can(regex("^[a-z0-9-]{4,32}$", var.provider_id))
+    error_message = "provider_id must be 4 to 32 characters: lowercase letters, digits and hyphens."
+  }
 }

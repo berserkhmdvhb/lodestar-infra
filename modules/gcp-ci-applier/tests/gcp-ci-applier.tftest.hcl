@@ -43,14 +43,14 @@ run "provider_pool_and_outputs" {
 
   assert {
     condition = (
-      google_iam_workload_identity_pool_provider.applier.workload_identity_pool_id == "github-infra"
+      google_iam_workload_identity_pool_provider.applier.workload_identity_pool_id == "github-infra-apply"
       && google_iam_workload_identity_pool_provider.applier.workload_identity_pool_provider_id == "lodestar-infra-apply-apps"
       && one(google_iam_workload_identity_pool_provider.applier.oidc).issuer_uri == "https://token.actions.githubusercontent.com"
     )
     error_message = "default pool id, provider id and issuer"
   }
   assert {
-    condition     = output.applier_workload_identity_provider == "projects/123456789/locations/global/workloadIdentityPools/github-infra/providers/lodestar-infra-apply-apps"
+    condition     = output.applier_workload_identity_provider == "projects/123456789/locations/global/workloadIdentityPools/github-infra-apply/providers/lodestar-infra-apply-apps"
     error_message = "provider resource name output"
   }
   assert {
@@ -65,7 +65,7 @@ run "exactly_one_wif_member" {
   assert {
     condition = (
       google_service_account_iam_member.wif.role == "roles/iam.workloadIdentityUser"
-      && google_service_account_iam_member.wif.member == "principal://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github-infra/subject/repo:example-owner@123/example.repo@456:environment:infra-apply-apps"
+      && google_service_account_iam_member.wif.member == "principal://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github-infra-apply/subject/repo:example-owner@123/example.repo@456:environment:infra-apply-apps"
     )
     error_message = "exactly the environment subject"
   }
@@ -176,4 +176,137 @@ run "sub_claim_prefix_rejects_environment_suffix" {
   }
 
   expect_failures = [var.sub_claim_prefix]
+}
+
+run "pool_is_the_appliers_own_and_the_member_names_it" {
+  command = plan
+
+  assert {
+    condition     = google_iam_workload_identity_pool.applier.workload_identity_pool_id == "github-infra-apply"
+    error_message = "the applier has its own pool, github-infra-apply by default"
+  }
+  assert {
+    condition     = strcontains(google_service_account_iam_member.wif.member, "/workloadIdentityPools/github-infra-apply/subject/") && !strcontains(google_service_account_iam_member.wif.member, "/workloadIdentityPools/github-infra/")
+    error_message = "the WIU member names the applier's pool, never github-infra"
+  }
+}
+
+run "project_roles_reject_owner" {
+  command = plan
+
+  variables {
+    project_roles = ["roles/owner"]
+  }
+
+  expect_failures = [var.project_roles]
+}
+
+run "project_roles_reject_editor" {
+  command = plan
+
+  variables {
+    project_roles = ["roles/editor"]
+  }
+
+  expect_failures = [var.project_roles]
+}
+
+run "iam_admin_roles_reject_owner" {
+  command = plan
+
+  variables {
+    iam_admin_roles = ["roles/owner"]
+  }
+
+  expect_failures = [var.iam_admin_roles]
+}
+
+run "iam_admin_roles_reject_editor" {
+  command = plan
+
+  variables {
+    iam_admin_roles = ["roles/editor"]
+  }
+
+  expect_failures = [var.iam_admin_roles]
+}
+
+run "billing_roles_reject_owner" {
+  command = plan
+
+  variables {
+    billing_roles = ["roles/owner"]
+  }
+
+  expect_failures = [var.billing_roles]
+}
+
+run "billing_roles_reject_editor" {
+  command = plan
+
+  variables {
+    billing_roles = ["roles/editor"]
+  }
+
+  expect_failures = [var.billing_roles]
+}
+
+run "grantable_roles_reject_owner" {
+  command = plan
+
+  variables {
+    grantable_roles = ["roles/viewer", "roles/owner"]
+  }
+
+  expect_failures = [var.grantable_roles]
+}
+
+run "grantable_roles_reject_editor" {
+  command = plan
+
+  variables {
+    grantable_roles = ["roles/editor"]
+  }
+
+  expect_failures = [var.grantable_roles]
+}
+
+run "project_roles_reject_an_iam_admin_role" {
+  command = plan
+
+  variables {
+    project_roles = ["roles/resourcemanager.projectIamAdmin"]
+  }
+
+  expect_failures = [var.project_roles]
+}
+
+run "grantable_roles_required_with_iam_admin_roles" {
+  command = plan
+
+  variables {
+    grantable_roles = []
+  }
+
+  expect_failures = [var.grantable_roles]
+}
+
+run "provider_id_rejects_bad_value" {
+  command = plan
+
+  variables {
+    provider_id = "Bad_Id"
+  }
+
+  expect_failures = [var.provider_id]
+}
+
+run "pool_id_rejects_bad_value" {
+  command = plan
+
+  variables {
+    pool_id = "x"
+  }
+
+  expect_failures = [var.pool_id]
 }
