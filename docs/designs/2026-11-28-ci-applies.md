@@ -249,7 +249,10 @@ unapplied silently.
       secrets as they are.
   - **The planner moves once, by hand, with nothing destroyed.** In this order, per project:
     1. In `bootstrap/` (later `bootstrap/prod/`), call the planner module with `import` blocks, its configuration
-       unchanged. The plan shows **imports only: 0 to add, 0 to change, 0 to destroy**. Apply.
+       unchanged. The plan shows **12 to import, 0 to add, 1 to change, 0 to destroy**. The 1 change is
+       `google_project_service.cloudbilling` gaining `disable_on_destroy` and `disable_dependent_services`, which the
+       importer leaves unset (state only, no API call). Any other change, or any create, is a stop. Apply.
+       (Corrected 2026-11-28, from the L5.3 review.)
     2. In `envs/apps` (later `envs/prod`), drop the call and remove the planner from that state **without
        destroying it**. The plan shows **0 to destroy**. Apply.
        - The builder verifies the mechanism on the OpenTofu version pinned in `scripts/tools.sh`: a `removed` block
@@ -361,8 +364,8 @@ unapplied silently.
 1. **Code and tests merged,** with `APPLY_ENABLED` unset, so the workflow skips with a notice.
 2. **Owner, by hand, the apps project** (a normal runbook step, not break-glass). Each step is its own reviewed plan
    and apply, so each plan's expected counts are exact and simple:
-   1. **`bootstrap/`, the move.** Import the planner as it is. Expect **imports only: 0 to add, 0 to change, 0 to
-      destroy**.
+   1. **`bootstrap/`, the move.** Import the planner as it is. Expect **12 to import, 0 to add, 1 to change
+      (`cloudbilling`'s two state-only attributes), 0 to destroy**.
    2. **`envs/apps`, the release.** The planner leaves that state. Expect **0 to destroy**, then a plan reporting
       `No changes`.
    3. **`bootstrap/`, the new parts.** The applier, with its conditional IAM-admin grants, and the planner's WIF

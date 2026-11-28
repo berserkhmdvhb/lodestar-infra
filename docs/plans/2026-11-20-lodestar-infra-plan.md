@@ -866,7 +866,8 @@ with mock providers.
 ### Task L5.9: The owner's rollout (owner-run; ticked as each step is done)
 Per §5.12, from `docs/operations/ci-applies.md`:
 - [ ] **1. Phase 5 merged,** with `APPLY_ENABLED` unset.
-- [ ] **2a. `bootstrap/`, flags false:** imports only, 0 to add, 0 to change, 0 to destroy.
+- [ ] **2a. `bootstrap/`, flags false:** 12 to import, 0 to add, 1 to change (`google_project_service.cloudbilling`:
+  `disable_on_destroy` and `disable_dependent_services`, state only), 0 to destroy. Any create is a stop.
 - [ ] **2b. `envs/apps`:** the planner leaves the state, 0 to destroy, then `No changes`.
 - [ ] **2c. `bootstrap/`, `planner_admits_apply = true`, `enable_applier = true`:** adds for the applier, 1 in-place
   update, 0 to destroy.
