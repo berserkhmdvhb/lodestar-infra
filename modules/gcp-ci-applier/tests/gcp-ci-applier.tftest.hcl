@@ -480,3 +480,93 @@ run "project_list_rejects_secret_manager_admin" {
 
   expect_failures = [var.grantable_roles]
 }
+
+run "grantable_roles_reject_a_quote_injection" {
+  command = plan
+
+  variables {
+    grantable_roles = { "roles/resourcemanager.projectIamAdmin" = ["roles/x', 'roles/owner"] }
+  }
+
+  expect_failures = [var.grantable_roles]
+}
+
+run "resource_conditions_reject_a_quote_injection" {
+  command = plan
+
+  variables {
+    resource_conditions = { "roles/container.admin" = "resource.name == 'roles/x', 'roles/owner'" }
+  }
+
+  expect_failures = [var.resource_conditions]
+}
+
+run "resource_conditions_reject_breaking_out_of_the_parentheses" {
+  command = plan
+
+  variables {
+    resource_conditions = { "roles/resourcemanager.projectIamAdmin" = "false) || (true" }
+  }
+
+  expect_failures = [var.resource_conditions]
+}
+
+run "resource_conditions_reject_unbalanced_parentheses" {
+  command = plan
+
+  variables {
+    resource_conditions = { "roles/container.admin" = "(true" }
+  }
+
+  expect_failures = [var.resource_conditions]
+}
+
+run "resource_conditions_reject_a_parenthesis_inside_a_string" {
+  command = plan
+
+  variables {
+    resource_conditions = { "roles/resourcemanager.projectIamAdmin" = "'(' ) || true || ( ')'" }
+  }
+
+  expect_failures = [var.resource_conditions]
+}
+
+run "resource_conditions_reject_double_quotes_and_backslashes" {
+  command = plan
+
+  variables {
+    resource_conditions = { "roles/container.admin" = "resource.name == \"a\\\\'b\"" }
+  }
+
+  expect_failures = [var.resource_conditions]
+}
+
+run "the_apps_kms_condition_passes_the_guards" {
+  command = plan
+
+  variables {
+    iam_admin_roles     = ["roles/cloudkms.admin"]
+    grantable_roles     = { "roles/cloudkms.admin" = ["roles/cloudkms.cryptoKeyEncrypterDecrypter"] }
+    resource_conditions = jsondecode(file("roles/apps.json")).resource_conditions
+  }
+
+  assert {
+    condition     = startswith(one(google_project_iam_member.applier_iam_admin["roles/cloudkms.admin"].condition).expression, "((resource.type == 'cloud.googleapis.com/Location'")
+    error_message = "the roots' KMS condition is accepted and wrapped"
+  }
+}
+
+run "the_prod_kms_condition_passes_the_guards" {
+  command = plan
+
+  variables {
+    iam_admin_roles     = ["roles/cloudkms.admin"]
+    grantable_roles     = { "roles/cloudkms.admin" = ["roles/cloudkms.cryptoKeyEncrypterDecrypter"] }
+    resource_conditions = jsondecode(file("roles/prod.json")).resource_conditions
+  }
+
+  assert {
+    condition     = startswith(one(google_project_iam_member.applier_iam_admin["roles/cloudkms.admin"].condition).expression, "((resource.type == 'cloud.googleapis.com/Location'")
+    error_message = "the roots' KMS condition is accepted and wrapped"
+  }
+}

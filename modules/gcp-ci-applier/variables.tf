@@ -159,6 +159,31 @@ variable "resource_conditions" {
     condition     = length(setsubtract(toset(keys(var.resource_conditions)), setunion(toset(var.project_roles), toset(var.iam_admin_roles)))) == 0
     error_message = "Every resource_conditions key must be a role in project_roles or iam_admin_roles."
   }
+
+  # The module wraps each value as (<value>) and, for an IAM admin role, appends && <the grant limit>. These keep a
+  # value inside its parentheses: string literals are dropped first, so a parenthesis in a string does not count.
+  validation {
+    condition     = alltrue([for v in values(var.resource_conditions) : !strcontains(v, "\"") && !strcontains(v, "\\")])
+    error_message = "resource_conditions must not contain a double quote or a backslash (single-quoted strings only)."
+  }
+
+  validation {
+    condition     = alltrue([for v in values(var.resource_conditions) : !strcontains(replace(v, "/'[^']*'/", ""), "'")])
+    error_message = "resource_conditions must not hold an unterminated string."
+  }
+
+  validation {
+    condition = alltrue([for v in values(var.resource_conditions) : (
+      length(regexall("[(]", replace(v, "/'[^']*'/", ""))) == length(regexall("[)]", replace(v, "/'[^']*'/", "")))
+      && alltrue([for i in range(length(replace(v, "/'[^']*'/", ""))) : length(regexall("[(]", substr(replace(v, "/'[^']*'/", ""), 0, i + 1))) >= length(regexall("[)]", substr(replace(v, "/'[^']*'/", ""), 0, i + 1)))])
+    )])
+    error_message = "resource_conditions must have balanced parentheses that never close the module's own."
+  }
+
+  validation {
+    condition     = alltrue([for v in values(var.resource_conditions) : !strcontains(replace(replace(v, "/'[^']*'/", ""), "/\\[[^\\]]*\\]/", ""), ",")])
+    error_message = "resource_conditions must not hold a comma outside a list."
+  }
 }
 
 variable "state_bucket" {

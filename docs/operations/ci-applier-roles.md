@@ -189,5 +189,12 @@ These risks are accepted. What still controls each one:
    - Control: L5.4's privileged guard catches an unconditioned project-level `secretAccessor` at plan time.
    - Follow-up: move to per-secret grants (`google_secret_manager_secret_iam_member`).
 
+8. **Principal Access Boundary policy bindings.**
+   - `resourcemanager.projectIamAdmin` also holds `resourcemanager.projects.createPolicyBinding`,
+     `updatePolicyBinding` and `deletePolicyBinding`, and `modifiedGrantsByRole` does not limit them.
+   - A PAB policy only narrows access. The policies themselves live in an organization
+     (`organizations/<org>/locations/global/principalAccessBoundaryPolicies`), and a binding needs one.
+   - Control: L5.4's guard fails on any `google_iam_principal_access_boundary_policy` or policy-binding resource.
+
 **Open issue for the owner:** a detection control for the CI identities' IAM, for example a scheduled read-only
 check of `bootstrap/`'s state.
