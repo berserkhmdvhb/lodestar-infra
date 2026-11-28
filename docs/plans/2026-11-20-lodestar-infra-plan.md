@@ -867,12 +867,14 @@ with mock providers.
   owner's approval; the agent rule is unchanged.
 - `tests/operations-docs.bats`.
 
-- [ ] **Tests first:**
+- [x] **Tests first:**
   - `operations-docs.bats`: the new page's anchors and links resolve, and every rollout step names its expected
     `Plan:` line;
   - the README no longer says "never from CI".
-- [ ] **Write the docs.** zsh-safe commands (braced variables, `printf`, no comments in code blocks); no values.
-- [ ] **Commit:** `docs: CI applies, break-glass, and the rollout runbook`.
+- [x] **Write the docs.** zsh-safe commands (braced variables, `printf`, no comments in code blocks); no values.
+- [x] **Commit:** `docs: CI applies, break-glass, and the rollout runbook`.
+
+**Executed (2026-11-28):** a3faf30..cb4ffdf. `docs/operations/ci-applies.md` is the single runbook: approving and reading a run, dry runs and `allow_*`, the three `APPLY_ENABLED` states, superseded and stale runs, failures and exit codes, force-unlock, the bootstrap reminder, the rollout with counts derived from the code (12 / 12 forget / 16; prod 39 and 23, computed), and the risks IAM can't enforce, each mapped to its control. The README covers the CI flow and break-glass (`APPLY_ENABLED=plan` dry run). The runbooks and bootstrap READMEs are updated, and the §6.8 gaps are fixed. `TF_VAR_ci_*` and 7 unused secret gates are removed; the subject prefix stays masked (masking-only `REDACT_CI_*`) until step 2b. 1 ruling round and 1 fix round; 257 bats, and a fresh clone clean.
 
 ### Task L5.9: The owner's rollout (owner-run; ticked as each step is done)
 Per §5.12, from `docs/operations/ci-applies.md`:
