@@ -800,7 +800,7 @@ with mock providers.
   - repository secrets `GCP_CI_WIF_PROVIDER` / `GCP_CI_SA`, and `TF_PROD_CI_*` (unchanged);
   - environment secrets `APPLY_WIF_PROVIDER` and `APPLY_SA` on each `infra-apply-<root>`.
 
-- [ ] **Tests first** (`tests/workflows.bats`), asserting:
+- [x] **Tests first** (`tests/workflows.bats`), asserting:
   - **Triggers:** `push` to `main` with root paths, and `workflow_dispatch` with the 5 inputs (defaults `mode: plan`,
     the `allow_*` false). No `pull_request`.
   - **Gates:** every apply job has `environment: infra-apply-<root>`, and the `allow_*` inputs are read only on
@@ -820,14 +820,16 @@ with mock providers.
     jobs that comment and open issues.
   - **Timeouts:** plan 15, apply 90.
   - **The bootstrap reminder job,** for `bootstrap/**` changes.
-- [ ] **Implement.** Artifact `tfplan-<root>-<run_id>`, `retention-days: 2`; digest as a job output; artifact deleted
+- [x] **Implement.** Artifact `tfplan-<root>-<run_id>`, `retention-days: 2`; digest as a job output; artifact deleted
   after a successful apply.
   - On a push, the merged PR (the commit's associated PR) gets the comment.
   - The issue "Apply failed in envs/<root>" opens on failure and closes on the next green apply, in `drift.yml`'s
     style.
   - "Newest wins" uses concurrency groups; record the behaviour in the workflow's header comment.
-- [ ] **actionlint and zizmor clean;** `make check` green.
-- [ ] **Commit:** `feat(ci): apply.yml, plan then the owner's approval then apply`.
+- [x] **actionlint and zizmor clean;** `make check` green.
+- [x] **Commit:** `feat(ci): apply.yml, plan then the owner's approval then apply`.
+
+**Executed (2026-11-28):** faa24c4..1861208. `apply.yml`: push to main and dispatch only; a three-state `APPLY_ENABLED`; the planner plans, then the encrypted check, the guards, the digest and a 2-day artifact; the owner approves `infra-apply-<root>`; the applier applies the exact plan and verifies; prod runs after apps, or after apps was skipped or superseded. Comments and issues come from jobs with no cloud token (tested). There are no concurrency groups: an apply is superseded only by a later commit to its root (design §5.8 amended), and the state lock plus stale-plan refusal keep applies safe. 1 ruling round and 2 fix rounds. The review caught that `actions/checkout` re-points `origin/main` (the superseded check now reads the real main tip). 234 bats; fresh clone, actionlint and zizmor clean.
 
 ### Task L5.7: GitHub environments as code
 **Files:** `scripts/github-settings.sh`, `tests/github-settings.bats`.
