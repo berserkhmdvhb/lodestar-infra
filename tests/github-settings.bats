@@ -243,3 +243,21 @@ env_body() { grep -A1 "PUT /repos/example-owner/example-repo/environments/$1\$" 
   [[ "$output" == *applier_workload_identity_provider* && "$output" == *applier_service_account* ]]
   run ! grep -q '^secret ' "$GH_LOG"
 }
+
+@test "an unreadable branch policy list (403) stops --apply and is flagged in a dry run" {
+  export GH_FAIL="infra-apply-apps/deployment-branch-policies"
+  run bash "$SCRIPT" --apply
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"deployment-branch-policies failed"* && "$output" == *"Validation Failed: boom"* ]]
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"cannot read branch policies of infra-apply-apps"* ]]
+}
+
+@test "a main policy of another type is an extra policy, and the branch policy is still created" {
+  export GH_POLICIES='{"branch_policies":[{"id":1,"name":"main","type":"tag"}]}'
+  run bash "$SCRIPT" --apply
+  [ "$status" -eq 0 ]
+  grep -q -- '-X POST .*environments/infra-apply-apps/deployment-branch-policies' "$GH_LOG"
+  [[ "$output" == *"infra-apply-apps also has the branch policies: main"* ]]
+}

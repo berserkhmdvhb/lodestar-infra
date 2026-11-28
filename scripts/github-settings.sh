@@ -2,8 +2,8 @@
 # The GitHub repository settings as code: a `main` ruleset and the security settings.
 #
 # Usage: bash scripts/github-settings.sh [--dry-run | --apply]
-#   --dry-run  (default) print every call it would make, with the JSON payload; changes nothing (it does one read-only
-#             GET of the ruleset list, to say whether it would create or update).
+#   --dry-run  (default) print every call it would make, with the JSON payload; changes nothing (it does read-only
+#             GETs (the ruleset list, the repository, the branch policies), to say what it would create or update).
 #   --apply    perform the calls. Run it once, as a repository admin, with your own `gh auth login`.
 # Needs: gh, jq, git. The repository is read from this checkout's `origin` remote, nothing is hard-coded.
 # GH_REPO (which gh would honour over the checkout) is never used: if it names another repository the
@@ -13,7 +13,9 @@
 # so the existing policies are read first and it is only created when missing. Secrets are never set.
 # On a failure the API error body is printed and the script stops.
 #
-# REST docs: https://docs.github.com/en/rest/repos/rules and https://docs.github.com/en/rest/repos/repos
+# REST docs: https://docs.github.com/en/rest/repos/rules and https://docs.github.com/en/rest/repos/repos,
+# https://docs.github.com/en/rest/deployments/environments and
+# https://docs.github.com/en/rest/deployments/branch-policies
 set -euo pipefail
 
 MODE=dry
@@ -146,12 +148,22 @@ deploy_env() {
     call PUT "/repos/$REPO/environments/$name" "$body"
   fi
   # a read, so a dry run does it too; an environment that doesn't exist yet has no policies
-  pol="$(gh api "/repos/$REPO/environments/$name/deployment-branch-policies" 2>/dev/null)" || pol='{"branch_policies":[]}'
-  if [[ "$(jq -r '[.branch_policies[] | select(.name == "main")] | length' <<<"$pol")" -eq 0 ]]; then
+  # only a 404 means "no policies yet"; any other failure stops --apply and is flagged in a dry run
+  if ! pol="$(gh api "/repos/$REPO/environments/$name/deployment-branch-policies" 2>&1)"; then
+    if grep -q 'HTTP 404\|"Not Found"' <<<"$pol"; then
+      pol='{"branch_policies":[]}'
+    elif [[ "$MODE" == apply ]]; then
+      die "GET /repos/$REPO/environments/$name/deployment-branch-policies failed: $pol"
+    else
+      echo "# cannot read branch policies of $name: $pol"
+      return 0
+    fi
+  fi
+  if [[ "$(jq -r '[.branch_policies[] | select(.name == "main" and .type == "branch")] | length' <<<"$pol")" -eq 0 ]]; then
     call POST "/repos/$REPO/environments/$name/deployment-branch-policies" '{"name":"main","type":"branch"}'
   fi
   local others
-  others="$(jq -r '[.branch_policies[] | select(.name != "main") | .name] | join(", ")' <<<"$pol")"
+  others="$(jq -r '[.branch_policies[] | select(.name != "main" or .type != "branch") | .name] | join(", ")' <<<"$pol")"
   if [[ -n "$others" ]]; then echo "# warning: $name also has the branch policies: $others (kept; remove by hand if unwanted)"; fi
 }
 deploy_env infra-apply-apps 0
