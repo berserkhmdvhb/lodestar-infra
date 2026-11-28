@@ -620,6 +620,32 @@ with mock providers.
 - **`google_project_iam_audit_config` and custom-role changes** aren't limited by `modifiedGrantsByRole`. They go in
   the doc's "not enforced by IAM" section and L5.4's guard.
 
+**Rulings, round 2 (2026-11-28, from the builder's concerns on effc712):**
+- **One allowed list per IAM-admin binding, not one shared list.** `grantable_roles` becomes
+  `map(list(string))`, keyed by the `iam_admin_roles` entry. Each binding's `hasOnly` names only the roles the
+  roots grant through the resource types that role administers, so:
+  - the project-level IAM admin can never grant `roles/iam.workloadIdentityUser` or
+    `roles/cloudkms.cryptoKeyEncrypterDecrypter` project-wide (that would reach every service account, and the
+    state key);
+  - **its list excludes** `roles/iam.workloadIdentityUser`, `roles/iam.serviceAccountUser`,
+    `roles/iam.serviceAccountTokenCreator`, `roles/iam.serviceAccountKeyAdmin`, `roles/cloudkms.*`,
+    `roles/storage.*` and `roles/secretmanager.*` (a module validation). If a root grants one of these at
+    project level, stop with NEEDS_CONTEXT;
+  - each list has at most 10 roles, Google's `hasOnly` limit (a module validation).
+- **The sync test** checks each list against the roles granted through that admin role's resource types (a
+  commented map from resource type to admin role in the test), and still fails on any unmapped type.
+- **The prod custom role's definition moves to `bootstrap/prod`** (L5.3), so prod's applier holds no
+  `roles/iam.roleAdmin`. Being able to both edit a role and grant it is a full escalation. `gkeDnsConnect` stays in
+  the project-level list.
+- **Accepted, documented risks** in the doc's "not enforced by IAM" section, each with what still controls it (the
+  approval, the L5.4 guards, the audit logs):
+  - service-account-level IAM can't be resource-scoped;
+  - neither can Service Usage or Billing;
+  - `cloudkms.keyHandles.*` in two admin roles (Autokey, which can't reach the state ring);
+  - the KMS location-name format (it fails closed).
+- **Open issue for the owner:** a detection control for the CI identities' IAM, e.g. a scheduled read-only check of
+  `bootstrap/`'s state.
+
 - [ ] **Derive** each root's resource types from its module tree (`envs/<root>/*.tf` and every module it calls,
   excluding `modules/gcp-ci-planner`), and map each to the narrowest predefined role.
   - `grantable_roles` is exactly the set of roles granted under that tree.
@@ -670,6 +696,12 @@ with mock providers.
     block, and L5.8's runbook gives `tofu state rm` instead. Record which in the commit body.
 - [ ] **The applier:** `module "applier"` with `count = var.enable_applier ? 1 : 0`, its roles from
   `roles/<root>.json`, and its own pool (the module's default `github-infra-apply`).
+- [ ] **The prod custom role moves to `bootstrap/prod`** (the L5.2 round-2 ruling).
+  - The `modules/gcp-gke-connect-role` call leaves `envs/prod`.
+  - `envs/prod` builds the role's full name from `var.project_id` and the role id.
+  - If production state already exists, the move uses the same import-and-release path as the planner. Otherwise
+    it's a plain create in `bootstrap/prod`. The builder checks the plan's L4 Executed notes to tell which, and
+    the runbook covers both.
 - [ ] **Tests** (tests first, mock providers):
   - With both flags `false`, the bootstrap plan has the planner's resource instances, no applier and today's planner
     condition.

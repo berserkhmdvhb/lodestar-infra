@@ -297,6 +297,11 @@ unapplied silently.
       condition admitting only the root's own resources (for KMS, the location and the GKE secrets key ring);
     - so the applier can never destroy, disable or re-permission the state key or bucket. Its only state access is
       its two state grants.
+  - **One allowed list per IAM-admin binding** (amended 2026-11-28, L5.2 round 2). Each binding admits only the
+    roles granted through the resource types it administers. So the project-level IAM admin can never grant
+    `roles/iam.workloadIdentityUser` or the KMS encrypter role project-wide; those are granted only on a service
+    account or a key.
+  - **The prod custom role's definition lives in `bootstrap/prod`**, so the applier can grant it but never edit it.
   - **Custom roles and audit settings:** `modifiedGrantsByRole` doesn't limit custom-role definitions or a project's
     audit-log configuration. Changes to either are privileged (5.4): they need `allow_privileged_iam` and the
     approval.
