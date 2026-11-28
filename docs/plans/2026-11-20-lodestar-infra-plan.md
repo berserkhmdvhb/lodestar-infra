@@ -629,8 +629,17 @@ with mock providers.
     state key);
   - **its list excludes** `roles/iam.workloadIdentityUser`, `roles/iam.serviceAccountUser`,
     `roles/iam.serviceAccountTokenCreator`, `roles/iam.serviceAccountKeyAdmin`, `roles/cloudkms.*`,
-    `roles/storage.*` and `roles/secretmanager.*` (a module validation). If a root grants one of these at
-    project level, stop with NEEDS_CONTEXT;
+    `roles/storage.*`, and every `roles/secretmanager.*` role except `roles/secretmanager.secretAccessor` (a
+    module validation). If a root grants one of these at project level, stop with NEEDS_CONTEXT;
+  - **`roles/secretmanager.secretAccessor` is allowed** (round-3 ruling). The roots grant it at project level with
+    a secret-name `startsWith` condition, the workload-identity pattern for the app's secrets. Secret Manager
+    isn't the state backend or a CI identity.
+    - The applier can already reach the roots' secrets through its Secret Manager and GKE admin roles, so the grant
+      adds no reach there.
+    - The residual risk is a compromised applier granting it unconditioned, project-wide, to reach secrets the
+      roots don't manage. L5.4's privileged guard fires on any project-level `secretAccessor` grant without a
+      condition, and the doc lists the risk.
+    - Per-secret grants are recorded as an owner follow-up;
   - each list has at most 10 roles, Google's `hasOnly` limit (a module validation).
 - **The sync test** checks each list against the roles granted through that admin role's resource types (a
   commented map from resource type to admin role in the test), and still fails on any unmapped type.
