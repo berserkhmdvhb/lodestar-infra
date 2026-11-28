@@ -11,6 +11,8 @@ name: Apply
 # APPLY_ENABLED (a repository variable): unset or any other value, only the `disabled` notice job runs; `plan`, the
 # plan jobs plan and summarise only (no upload, no apply job); `true`, the full flow. A dispatch with mode=plan
 # plans only. The allow_* inputs exist only on a dispatch; a merge always runs with them false.
+# bootstrap/** is applied by hand: its paths never plan an env root here; a merge touching it gets a notice and a
+# PR comment (bootstrap-reminder, comment-bootstrap). The report job opens "Apply failed" only for a failed apply.
 #
 # Concurrency, newest wins: each apply job is in the group apply-<root> with cancel-in-progress: false. GitHub keeps
 # at most one running and one pending job per group, and a newer pending job cancels the older pending one. So of
@@ -76,6 +78,8 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+    outputs:
+      changed: ${{ steps.remind.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,12 +87,33 @@ jobs:
           fetch-depth: 2
 
       - name: Remind to apply bootstrap by hand
+        id: remind
         shell: bash
         run: |
           if git diff --no-renames --name-only HEAD^1 HEAD | grep -q '^bootstrap/'; then
             echo "::notice::bootstrap changed: apply by hand (docs/operations/ci-applies.md)"
             echo "bootstrap changed: apply by hand (docs/operations/ci-applies.md)" >> "${GITHUB_STEP_SUMMARY}"
+            echo "changed=true" >> "${GITHUB_OUTPUT}"
           fi
+
+  comment-bootstrap:
+    name: Comment the bootstrap reminder
+    needs: bootstrap-reminder
+    if: needs.bootstrap-reminder.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Comment the reminder on the merged PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          pr="$(gh api "repos/${GH_REPO}/commits/${SHA}/pulls" --jq '.[0].number // empty')"
+          if [[ -z "${pr}" ]]; then echo "no pull request for this commit"; exit 0; fi
+          gh pr comment "${pr}" --body "bootstrap changed: apply by hand (docs/operations/ci-applies.md)"
 
   plan-apps:
     name: Plan envs/apps
@@ -151,7 +176,7 @@ jobs:
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
         shell: bash
-        run: git diff --no-renames --name-only HEAD^1 HEAD | scripts/ci-changed.sh apps
+        run: git diff --no-renames --name-only HEAD^1 HEAD | { grep -v '^bootstrap/' || true; } | scripts/ci-changed.sh apps
 
       - name: Install OpenTofu (the pinned release only)
         if: steps.cfg.outputs.configured == 'true' && steps.paths.outputs.run == 'true'
@@ -355,7 +380,7 @@ jobs:
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
         shell: bash
-        run: git diff --no-renames --name-only HEAD^1 HEAD | scripts/ci-changed.sh prod
+        run: git diff --no-renames --name-only HEAD^1 HEAD | { grep -v '^bootstrap/' || true; } | scripts/ci-changed.sh prod
 
       - name: Install OpenTofu (the pinned release only)
         if: steps.cfg.outputs.configured == 'true' && steps.paths.outputs.run == 'true'
@@ -499,7 +524,7 @@ jobs:
   apply-apps:
     name: Apply envs/apps
     needs: plan-apps
-    if: vars.APPLY_ENABLED == 'true' && needs.plan-apps.outputs.uploaded == 'true'
+    if: github.ref == 'refs/heads/main' && vars.APPLY_ENABLED == 'true' && needs.plan-apps.outputs.uploaded == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     environment: infra-apply-apps
@@ -511,6 +536,7 @@ jobs:
       id-token: write
       actions: write
     outputs:
+      result: ${{ steps.result.outputs.result }}
       summary: ${{ steps.encode.outputs.summary }}
     steps:
       - name: Check that the applier is configured
@@ -614,14 +640,29 @@ jobs:
 
       - name: Delete the artifact
         if: steps.apply.outcome == 'success'
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           NAME: tfplan-apps-${{ github.run_id }}
         run: |
-          id="$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}/artifacts" --jq ".artifacts[] | select(.name == \"${NAME}\") | .id")"
-          if [[ -n "${id}" ]]; then gh api -X DELETE "repos/${GH_REPO}/actions/artifacts/${id}"; fi
+          id="$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}/artifacts" --jq ".artifacts[] | select(.name == \"${NAME}\") | .id")" || id=""
+          if [[ -z "${id}" ]]; then echo "::warning::the plan artifact was not found, so it was not deleted"; exit 0; fi
+          gh api -X DELETE "repos/${GH_REPO}/actions/artifacts/${id}" > /dev/null || echo "::warning::deleting the plan artifact failed; it expires after 2 days"
+
+      - name: Record the apply result
+        id: result
+        if: always()
+        env:
+          APPLY: ${{ steps.apply.outcome }}
+        run: |
+          case "${APPLY}" in
+            success) result=applied ;;
+            failure | cancelled) result=failed ;;
+            *) result=not-run ;;
+          esac
+          echo "result=${result}" >> "${GITHUB_OUTPUT}"
 
       - name: Pass the summary to the report job
         id: encode
@@ -644,7 +685,7 @@ jobs:
   report-apps:
     name: Report the envs/apps apply
     needs: apply-apps
-    if: ${{ !cancelled() && (needs.apply-apps.result == 'success' || needs.apply-apps.result == 'failure') }}
+    if: ${{ always() && needs.apply-apps.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -653,18 +694,35 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      RESULT: ${{ needs.apply-apps.result }}
+      JOB: ${{ needs.apply-apps.result }}
+      APPLY: ${{ needs.apply-apps.outputs.result }}
       SUMMARY: ${{ needs.apply-apps.outputs.summary }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
+      - name: Decide what to report
+        id: decide
+        run: |
+          case "${APPLY}:${JOB}" in
+            applied:*) issue=close heading="applied and verified" ;;
+            failed:*) issue=open heading="apply failed" ;;
+            *:cancelled) issue=none heading="cancelled before the apply" ;;
+            not-run:*) issue=none heading="the apply did not run (configuration, download or setup failed)" ;;
+            :failure) issue=none heading="rejected, or the apply job did not start" ;;
+            *) echo "::error::unknown result ${APPLY:-none}/${JOB}"; exit 1 ;;
+          esac
+          echo "issue=${issue}" >> "${GITHUB_OUTPUT}"
+          echo "heading=${heading}" >> "${GITHUB_OUTPUT}"
+
       - name: Open, update or close the apply issue
+        if: steps.decide.outputs.issue != 'none'
         continue-on-error: true
         env:
+          ISSUE: ${{ steps.decide.outputs.issue }}
           TITLE: Apply failed in envs/apps
         run: |
           number="$(gh issue list --state open --author app/github-actions --limit 100 --json number,title \
             --jq "[.[] | select(.title == \"${TITLE}\")][0].number // empty")"
-          if [[ "${RESULT}" == "success" ]]; then
+          if [[ "${ISSUE}" == "close" ]]; then
             if [[ -n "${number}" ]]; then
               gh issue close "${number}" --comment "Applied and verified in the latest run: ${RUN_URL}"
             fi
@@ -689,11 +747,12 @@ jobs:
         continue-on-error: true
         env:
           SHA: ${{ github.sha }}
+          HEADING: ${{ steps.decide.outputs.heading }}
         run: |
           pr="$(gh api "repos/${GH_REPO}/commits/${SHA}/pulls" --jq '.[0].number // empty')"
           if [[ -z "${pr}" ]]; then echo "no pull request for this commit"; exit 0; fi
           {
-            if [[ "${RESULT}" == "success" ]]; then echo "### envs/apps: applied and verified"; else echo "### envs/apps: apply failed"; fi
+            echo "### envs/apps: ${HEADING}"
             echo
             if [[ -n "${SUMMARY}" ]]; then base64 -d <<<"${SUMMARY}"; else echo "No summary: see the run."; fi
             echo
@@ -705,7 +764,7 @@ jobs:
   apply-prod:
     name: Apply envs/prod
     needs: [plan-apps, plan-prod, apply-apps]
-    if: ${{ !cancelled() && vars.APPLY_ENABLED == 'true' && needs.plan-prod.result == 'success' && needs.plan-prod.outputs.uploaded == 'true' && (needs.plan-apps.result == 'success' || needs.plan-apps.result == 'skipped') && (needs.apply-apps.result == 'success' || needs.apply-apps.result == 'skipped') }}
+    if: github.ref == 'refs/heads/main' && vars.APPLY_ENABLED == 'true' && !cancelled() && needs.plan-prod.result == 'success' && needs.plan-prod.outputs.uploaded == 'true' && (needs.plan-apps.result == 'success' || needs.plan-apps.result == 'skipped') && (needs.apply-apps.outputs.result == 'applied' || needs.apply-apps.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     environment: infra-apply-prod
@@ -717,6 +776,7 @@ jobs:
       id-token: write
       actions: write
     outputs:
+      result: ${{ steps.result.outputs.result }}
       summary: ${{ steps.encode.outputs.summary }}
     steps:
       - name: Check that the applier is configured
@@ -813,14 +873,29 @@ jobs:
 
       - name: Delete the artifact
         if: steps.apply.outcome == 'success'
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           NAME: tfplan-prod-${{ github.run_id }}
         run: |
-          id="$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}/artifacts" --jq ".artifacts[] | select(.name == \"${NAME}\") | .id")"
-          if [[ -n "${id}" ]]; then gh api -X DELETE "repos/${GH_REPO}/actions/artifacts/${id}"; fi
+          id="$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}/artifacts" --jq ".artifacts[] | select(.name == \"${NAME}\") | .id")" || id=""
+          if [[ -z "${id}" ]]; then echo "::warning::the plan artifact was not found, so it was not deleted"; exit 0; fi
+          gh api -X DELETE "repos/${GH_REPO}/actions/artifacts/${id}" > /dev/null || echo "::warning::deleting the plan artifact failed; it expires after 2 days"
+
+      - name: Record the apply result
+        id: result
+        if: always()
+        env:
+          APPLY: ${{ steps.apply.outcome }}
+        run: |
+          case "${APPLY}" in
+            success) result=applied ;;
+            failure | cancelled) result=failed ;;
+            *) result=not-run ;;
+          esac
+          echo "result=${result}" >> "${GITHUB_OUTPUT}"
 
       - name: Pass the summary to the report job
         id: encode
@@ -843,7 +918,7 @@ jobs:
   report-prod:
     name: Report the envs/prod apply
     needs: apply-prod
-    if: ${{ !cancelled() && (needs.apply-prod.result == 'success' || needs.apply-prod.result == 'failure') }}
+    if: ${{ always() && needs.apply-prod.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -852,18 +927,35 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      RESULT: ${{ needs.apply-prod.result }}
+      JOB: ${{ needs.apply-prod.result }}
+      APPLY: ${{ needs.apply-prod.outputs.result }}
       SUMMARY: ${{ needs.apply-prod.outputs.summary }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
+      - name: Decide what to report
+        id: decide
+        run: |
+          case "${APPLY}:${JOB}" in
+            applied:*) issue=close heading="applied and verified" ;;
+            failed:*) issue=open heading="apply failed" ;;
+            *:cancelled) issue=none heading="cancelled before the apply" ;;
+            not-run:*) issue=none heading="the apply did not run (configuration, download or setup failed)" ;;
+            :failure) issue=none heading="rejected, or the apply job did not start" ;;
+            *) echo "::error::unknown result ${APPLY:-none}/${JOB}"; exit 1 ;;
+          esac
+          echo "issue=${issue}" >> "${GITHUB_OUTPUT}"
+          echo "heading=${heading}" >> "${GITHUB_OUTPUT}"
+
       - name: Open, update or close the apply issue
+        if: steps.decide.outputs.issue != 'none'
         continue-on-error: true
         env:
+          ISSUE: ${{ steps.decide.outputs.issue }}
           TITLE: Apply failed in envs/prod
         run: |
           number="$(gh issue list --state open --author app/github-actions --limit 100 --json number,title \
             --jq "[.[] | select(.title == \"${TITLE}\")][0].number // empty")"
-          if [[ "${RESULT}" == "success" ]]; then
+          if [[ "${ISSUE}" == "close" ]]; then
             if [[ -n "${number}" ]]; then
               gh issue close "${number}" --comment "Applied and verified in the latest run: ${RUN_URL}"
             fi
@@ -888,11 +980,12 @@ jobs:
         continue-on-error: true
         env:
           SHA: ${{ github.sha }}
+          HEADING: ${{ steps.decide.outputs.heading }}
         run: |
           pr="$(gh api "repos/${GH_REPO}/commits/${SHA}/pulls" --jq '.[0].number // empty')"
           if [[ -z "${pr}" ]]; then echo "no pull request for this commit"; exit 0; fi
           {
-            if [[ "${RESULT}" == "success" ]]; then echo "### envs/prod: applied and verified"; else echo "### envs/prod: apply failed"; fi
+            echo "### envs/prod: ${HEADING}"
             echo
             if [[ -n "${SUMMARY}" ]]; then base64 -d <<<"${SUMMARY}"; else echo "No summary: see the run."; fi
             echo

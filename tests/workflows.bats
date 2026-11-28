@@ -57,7 +57,10 @@ refs() { grep -oE '(secrets|vars)\.[A-Za-z0-9_]+' <<<"$1" | sort -u; }
 
 @test "no dynamic secrets lookup, no fallback expression, no reusable workflow, no environment" {
   for f in plan.yml drift.yml; do
-    run ! grep -E 'secrets\[|secrets: inherit|workflow_call|^ +uses: \./|^ +environment:' "$ROOT/.github/workflows/$f"
+    run ! grep -E '^ +environment:' "$ROOT/.github/workflows/$f"
+  done
+  for f in plan.yml drift.yml apply.yml; do
+    run ! grep -E 'secrets\[|secrets: inherit|workflow_call|^ +uses: \./' "$ROOT/.github/workflows/$f"
     run ! grep -E '\$\{\{[^}]*(secrets|vars)\.[^}]*(&&|\|\|)[^}]*\}\}|\$\{\{[^}]*(&&|\|\|)[^}]*(secrets|vars)\.[^}]*\}\}' "$ROOT/.github/workflows/$f"
   done
 }
@@ -140,7 +143,7 @@ tfvars() { grep -E '^ +TF_VAR_[a-z_]+: ' <<<"$1" | sed 's/^ *//' | sort -u; }
 }
 
 @test "apply.yml: the apply jobs are the only ones with an environment and actions: write" {
-  [ "$(ids "$A" | tr '\n' ' ')" = "disabled bootstrap-reminder plan-apps comment-plan-apps plan-prod comment-plan-prod apply-apps report-apps apply-prod report-prod " ]
+  [ "$(ids "$A" | tr '\n' ' ')" = "disabled bootstrap-reminder comment-bootstrap plan-apps comment-plan-apps plan-prod comment-plan-prod apply-apps report-apps apply-prod report-prod " ]
   for j in $(ids "$A"); do
     b="$(job "$A" "$j")"
     case "$j" in
@@ -217,7 +220,7 @@ tfvars() { grep -E '^ +TF_VAR_[a-z_]+: ' <<<"$1" | sed 's/^ *//' | sort -u; }
   grep -qx '    needs: \[plan-apps, plan-prod, apply-apps\]' <<<"$b"
   i="$(job_if "$b")"
   grep -qF '!cancelled()' <<<"$i"
-  grep -qF "(needs.apply-apps.result == 'success' || needs.apply-apps.result == 'skipped')" <<<"$i"
+  grep -qF "(needs.apply-apps.outputs.result == 'applied' || needs.apply-apps.result == 'skipped')" <<<"$i"
   grep -qF "(needs.plan-apps.result == 'success' || needs.plan-apps.result == 'skipped')" <<<"$i"
   grep -qF "needs.plan-prod.outputs.uploaded == 'true'" <<<"$i"
   run ! grep -qE 'always\(\)|failure' <<<"$i"
@@ -326,9 +329,79 @@ tfvars() { grep -E '^ +TF_VAR_[a-z_]+: ' <<<"$1" | sed 's/^ *//' | sort -u; }
     b="$(job "$A" "$j")"
     if grep -q 'id-token: write' <<<"$b"; then run ! grep -qE 'pull-requests: write|issues: write' <<<"$b"; fi
   done
-  for j in comment-plan-apps comment-plan-prod report-apps report-prod; do
+  for j in comment-bootstrap comment-plan-apps comment-plan-prod report-apps report-prod; do
     b="$(job "$A" "$j")"
     run ! grep -qE 'id-token|contents:|actions:|uses:|tofu|scripts/' <<<"$b"
   done
   grep -q 'the state lock serialises applies, and OpenTofu rejects a stale saved plan' "$ROOT/.github/workflows/$A"
+}
+
+# usage: run_block <block> <step name>: the step's `run: |` script, unindented
+run_block() { step "$1" "$2" | awk '/^        run: \|$/ {on=1; next} on' | sed 's/^          //'; }
+
+@test "apply.yml: every plan and apply job runs only on main" {
+  for j in plan-apps plan-prod apply-apps apply-prod; do
+    grep -qE "^    if: github.ref == 'refs/heads/main' && " <<<"$(job "$A" "$j")"
+  done
+}
+
+@test "apply.yml: a bootstrap-only merge plans no env root, and its reminder is commented by a job without cloud credentials" {
+  for r in apps prod; do
+    l="$(grep 'scripts/ci-changed.sh' <<<"$(job "$A" "plan-${r}")")"
+    grep -qF "| { grep -v '^bootstrap/' || true; } | scripts/ci-changed.sh ${r}" <<<"$l"
+    pipe="${l#*HEAD | }"
+    out="$BATS_TEST_TMPDIR/o"
+    : > "$out"; (cd "$ROOT" && printf '%s\n' bootstrap/prod/main.tf bootstrap/main.tf | GITHUB_OUTPUT="$out" GITHUB_EVENT_NAME=push bash -o pipefail -c "$pipe")
+    grep -qx 'run=false' "$out"
+    : > "$out"; (cd "$ROOT" && printf '%s\n' bootstrap/prod/main.tf modules/x/main.tf | GITHUB_OUTPUT="$out" GITHUB_EVENT_NAME=push bash -o pipefail -c "$pipe")
+    grep -qx 'run=true' "$out"
+  done
+  b="$(job "$A" comment-bootstrap)"
+  grep -qx '    needs: bootstrap-reminder' <<<"$b"
+  grep -qF "needs.bootstrap-reminder.outputs.changed == 'true'" <<<"$(job_if "$b")"
+  grep -q 'gh pr comment "${pr}" --body "bootstrap changed: apply by hand (docs/operations/ci-applies.md)"' <<<"$b"
+  grep -q 'echo "changed=true" >> "${GITHUB_OUTPUT}"' <<<"$(job "$A" bootstrap-reminder)"
+}
+
+@test "apply.yml: a failed artifact delete warns and never fails the apply" {
+  for r in apps prod; do
+    d="$(step "$(job "$A" "apply-${r}")" "Delete the artifact")"
+    grep -qx '        continue-on-error: true' <<<"$d"
+    [ "$(grep -c '::warning::' <<<"$d")" -eq 2 ]
+  done
+}
+
+@test "apply.yml: the apply result output maps the apply step's outcome" {
+  for r in apps prod; do
+    b="$(job "$A" "apply-${r}")"
+    grep -qx '      result: ${{ steps.result.outputs.result }}' <<<"$b"
+    grep -qx '        if: always()' <<<"$(step "$b" "Record the apply result")"
+    code="$(run_block "$b" "Record the apply result")"
+    for c in success:applied failure:failed cancelled:failed skipped:not-run :not-run; do
+      : > "$BATS_TEST_TMPDIR/o"
+      APPLY="${c%%:*}" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/o" bash -e -c "$code"
+      grep -qx "result=${c##*:}" "$BATS_TEST_TMPDIR/o"
+    done
+  done
+}
+
+@test "apply.yml: the report job opens an issue only for a failed apply, and names rejections and cancellations" {
+  for r in apps prod; do
+    b="$(job "$A" "report-${r}")"
+    grep -qF "always() && needs.apply-${r}.result != 'skipped'" <<<"$(job_if "$b")"
+    grep -qx "        if: steps.decide.outputs.issue != 'none'" <<<"$(step "$b" "Open, update or close the apply issue")"
+    code="$(run_block "$b" "Decide what to report")"
+    for c in "applied:success:close:applied and verified" "applied:cancelled:close:applied and verified" \
+      "failed:failure:open:apply failed" "failed:cancelled:open:apply failed" \
+      "not-run:failure:none:the apply did not run" "not-run:cancelled:none:cancelled" \
+      ":cancelled:none:cancelled" ":failure:none:rejected"; do
+      IFS=: read -r apply jobr issue heading <<<"$c"
+      : > "$BATS_TEST_TMPDIR/o"
+      APPLY="$apply" JOB="$jobr" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/o" bash -e -c "$code"
+      grep -qx "issue=${issue}" "$BATS_TEST_TMPDIR/o"
+      grep -q "^heading=${heading}" "$BATS_TEST_TMPDIR/o"
+    done
+    APPLY=bogus JOB=success GITHUB_OUTPUT="$BATS_TEST_TMPDIR/o" run bash -e -c "$code"
+    [ "$status" -ne 0 ]
+  done
 }
