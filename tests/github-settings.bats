@@ -2,6 +2,8 @@
 # scripts/github-settings.sh against a stub gh on PATH: nothing here reaches GitHub.
 # The stub logs every call (and the JSON body sent on stdin) to $GH_LOG.
 #   GH_RULESETS  JSON answered to GET .../rulesets (default: none exist)
+#   GH_OWNER_TYPE / GH_OWNER_ID  the owner answered to GET /repos/<repo> (default: User, 424242)
+#   GH_POLICIES  JSON answered to GET .../deployment-branch-policies (default: none)
 #   GH_FAIL      a substring of the call line that makes the stub fail with an error body
 
 bats_require_minimum_version 1.5.0
@@ -19,6 +21,10 @@ echo "$*" >> "$GH_LOG"
 if [[ -n "${GH_REPO:-}" ]]; then echo "stub: GH_REPO leaked into gh" >> "$GH_LOG"; fi
 if [[ "$*" == *--input* ]]; then cat >> "$GH_LOG"; echo >> "$GH_LOG"; fi
 if [[ -n "${GH_FAIL:-}" && "$*" == *"$GH_FAIL"* ]]; then echo '{"message":"Validation Failed: boom"}'; exit 1; fi
+if [[ "$*" == "api /repos/example-owner/example-repo" ]]; then
+  echo "{\"owner\":{\"type\":\"${GH_OWNER_TYPE:-User}\",\"id\":${GH_OWNER_ID:-424242}}}"
+fi
+if [[ "$*" == *"/deployment-branch-policies" && "$*" != *-X* ]]; then echo "${GH_POLICIES:-{\"branch_policies\":[]\}}"; fi
 if [[ "$*" == *"/rulesets?"* && "$*" != *-X* ]]; then echo "${GH_RULESETS:-[]}"; fi
 exit 0
 STUB
@@ -41,7 +47,6 @@ ruleset_json() { grep -m1 '"name":"main"' <<<"$output"; }
   run bash "$SCRIPT"
   [ "$status" -eq 0 ]
   [[ "$output" == *DRY-RUN* ]]
-  [ "$(wc -l < "$GH_LOG")" -eq 1 ]
   grep -q 'rulesets' "$GH_LOG"
   run ! grep -q -- '-X' "$GH_LOG"
 }
@@ -164,4 +169,77 @@ ruleset_json() { grep -m1 '"name":"main"' <<<"$output"; }
   run bash "$SCRIPT" --apply
   [ "$status" -ne 0 ]
   [[ "$output" == *"Validation Failed: boom"* ]]
+}
+
+env_body() { grep -A1 "PUT /repos/example-owner/example-repo/environments/$1\$" <<<"$output" | tail -1; }
+
+@test "dry run shows both environments: owner reviewer from the API, no self-review block, main only, prod waits 5" {
+  export GH_OWNER_ID=98765
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  a="$(env_body infra-apply-apps)"
+  p="$(env_body infra-apply-prod)"
+  [ "$(jq -c .reviewers <<<"$a")" = '[{"type":"User","id":98765}]' ]
+  [ "$(jq -c .reviewers <<<"$p")" = '[{"type":"User","id":98765}]' ]
+  [ "$(jq -r .prevent_self_review <<<"$a$p" | sort -u)" = false ]
+  [ "$(jq -c .deployment_branch_policy <<<"$a")" = '{"protected_branches":false,"custom_branch_policies":true}' ]
+  [ "$(jq -c .deployment_branch_policy <<<"$p")" = '{"protected_branches":false,"custom_branch_policies":true}' ]
+  [ "$(jq -r .wait_timer <<<"$a")" = 0 ]
+  [ "$(jq -r .wait_timer <<<"$p")" = 5 ]
+  [[ "$output" == *"DRY-RUN POST /repos/example-owner/example-repo/environments/infra-apply-apps/deployment-branch-policies"* ]]
+  [[ "$output" == *'{"name":"main","type":"branch"}'* ]]
+  run ! grep -q -- '-X' "$GH_LOG"
+}
+
+@test "the owner id is not hard-coded: it follows the repository GET" {
+  export GH_OWNER_ID=111
+  run bash "$SCRIPT"
+  [[ "$output" == *'"id":111'* ]]
+  export GH_OWNER_ID=222
+  run bash "$SCRIPT"
+  [[ "$output" == *'"id":222'* && "$output" != *'"id":111'* ]]
+}
+
+@test "--apply writes both environments and their branch policy" {
+  run bash "$SCRIPT" --apply
+  [ "$status" -eq 0 ]
+  grep -q -- '-X PUT .*environments/infra-apply-apps' "$GH_LOG"
+  grep -q -- '-X PUT .*environments/infra-apply-prod' "$GH_LOG"
+  grep -q -- '-X POST .*environments/infra-apply-apps/deployment-branch-policies' "$GH_LOG"
+  grep -q -- '-X POST .*environments/infra-apply-prod/deployment-branch-policies' "$GH_LOG"
+}
+
+@test "a second --apply makes no new branch policy (the environment PUT is idempotent)" {
+  export GH_POLICIES='{"branch_policies":[{"id":1,"name":"main","type":"branch"}]}'
+  run bash "$SCRIPT" --apply
+  [ "$status" -eq 0 ]
+  run ! grep -q -- '-X POST .*deployment-branch-policies' "$GH_LOG"
+  grep -q -- '-X PUT .*environments/infra-apply-prod' "$GH_LOG"
+}
+
+@test "an organization owner stops --apply, and the dry run warns" {
+  export GH_OWNER_TYPE=Organization
+  run bash "$SCRIPT" --apply
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"the repository owner is an organization: set a team reviewer by hand (docs/operations/ci-applies.md)"* ]]
+  run ! grep -q -- '-X' "$GH_LOG"
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"# warning: the repository owner is an organization"* ]]
+}
+
+@test "an extra branch policy is warned about and kept" {
+  export GH_POLICIES='{"branch_policies":[{"id":1,"name":"main","type":"branch"},{"id":2,"name":"release/*","type":"branch"}]}'
+  run bash "$SCRIPT" --apply
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"warning: infra-apply-apps also has the branch policies: release/*"* ]]
+  run ! grep -q -- '-X DELETE' "$GH_LOG"
+}
+
+@test "secrets are named, never set" {
+  run bash "$SCRIPT" --apply
+  [[ "$output" == *"gh secret set APPLY_WIF_PROVIDER --env infra-apply-apps -R example-owner/example-repo"* ]]
+  [[ "$output" == *"gh secret set APPLY_SA --env infra-apply-prod -R example-owner/example-repo"* ]]
+  [[ "$output" == *applier_workload_identity_provider* && "$output" == *applier_service_account* ]]
+  run ! grep -q '^secret ' "$GH_LOG"
 }
