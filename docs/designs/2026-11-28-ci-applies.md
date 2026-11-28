@@ -206,9 +206,15 @@ unapplied silently.
 - **Concurrency, "newest wins":** a newer plan for a root already contains every older merged change. So when a
   newer run for the same root reaches its approval step, any older run still **waiting** for approval is cancelled
   and never asks again. An apply that is already **running** is never cancelled.
-  - The builder implements this with concurrency groups: the plan-and-wait part may be superseded; the apply part
-    (group `apply-<root>`, `cancel-in-progress: false`) never is. The builder proves both behaviours in the workflow
-    tests.
+  - **Amended 2026-11-28 (L5.6 review): no concurrency groups on the apply jobs.** GitHub keeps one pending job per
+    group and cancels the older pending one by queue time, not by commit. And a push plans only the roots its own
+    commit touched. So a group can cancel the newer change, or a run for another root. Both lose a change.
+  - **Instead, "superseded" is decided per root.** After approval and before download, the apply job checks
+    whether any commit on `main` after this run's commit changed that root's paths (the same path rules as the
+    plan's filter). If one did, it skips with a notice ("superseded by <short sha>; that run applies it"): that
+    run's plan for the root contains this one. Otherwise it applies.
+  - **Safety doesn't depend on ordering.** The state lock (`-lock-timeout=5m`) serialises applies, and OpenTofu
+    refuses a stale saved plan. That's reported as "stale: re-run the workflow".
   - A stale plan, from a race the groups don't cover, is refused by OpenTofu with nothing applied. The runbook
     says: re-run.
 - **Order across roots:** when one change touches both roots (for example `modules/**`), `apply-prod` runs only
