@@ -563,7 +563,7 @@ with mock providers.
   (event in ['push','workflow_dispatch'] && job_workflow_ref == …/apply.yml@refs/heads/main))`. When false, it's
   today's condition byte for byte. No new output.
 
-- [ ] **Tests first** (mock providers, `command = plan`), in `gcp-ci-applier.tftest.hcl`:
+- [x] **Tests first** (mock providers, `command = plan`), in `gcp-ci-applier.tftest.hcl`:
   - **The exact condition:** owner and repo id; `event_name in ['push', 'workflow_dispatch']`; `job_workflow_ref` exactly
     `^<repo-regex>/\.github/workflows/apply\.yml@refs/heads/main$`, with the repository name's dots escaped.
   - **The WIU member:** exactly one, `principal://…/subject/<sub_claim_prefix>:environment:infra-apply-<root>`.
@@ -574,12 +574,14 @@ with mock providers.
     on the key.
   - **`root` validation:** anything other than `apps` or `prod` is rejected, and so is `sub_claim_prefix` with an
     environment suffix, as the planner's test does.
-- [ ] **Extend `gcp-ci-planner.tftest.hcl`:**
+- [x] **Extend `gcp-ci-planner.tftest.hcl`:**
   - `admits_apply = false` gives exactly today's condition string;
   - `true` admits `push` and `apply.yml` on `refs/heads/main` only, never a PR ref.
-- [ ] **Implement both modules** to pass. `make test` is green, and `tofu fmt` / `tflint` / `checkov` are clean
+- [x] **Implement both modules** to pass. `make test` is green, and `tofu fmt` / `tflint` / `checkov` are clean
   (`make check`).
-- [ ] **Commit:** `feat(ci-identity): an applier module, and the planner admitting apply.yml on main`.
+- [x] **Commit:** `feat(ci-identity): an applier module, and the planner admitting apply.yml on main`.
+
+**Executed (2026-11-28):** b659a8a..a33de0c. The applier module and the planner's `admits_apply`. The review found a pool-scoped principal issue (C1): the applier now has its own pool `github-infra-apply`. The planner pins its subjects and uses two exact clauses; role, prefix and grantable-role validations added. 3 fix rounds, all findings addressed; applier tests 26, planner 11, `make check` green.
 
 ### Task L5.2: The applier's roles, derived and kept in sync
 **Files:**
