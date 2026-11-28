@@ -769,7 +769,7 @@ with mock providers.
 | 5 | apply failed |
 | 6 | the apply left changes |
 
-- [ ] **Tests first** (a stub `tofu` on PATH):
+- [x] **Tests first** (a stub `tofu` on PATH):
   - a digest mismatch exits 4 and never calls `tofu apply`;
   - a missing plan file exits 4 with "no plan: re-run the workflow" (Review focus 3);
   - a successful apply plus verify exit code 0 gives exit 0 and a summary of counts and addresses;
@@ -777,9 +777,11 @@ with mock providers.
   - an apply failure gives exit 5, and only a redacted `Error:` line is printed;
   - a sentinel value in the stub's output never reaches stdout, stderr or the summary;
   - the output file is deleted on every path.
-- [ ] **Implement,** reusing `ci-plan.sh`'s `redact()` (move it to `scripts/lib-redact.sh` if both need it), then
+- [x] **Implement,** reusing `ci-plan.sh`'s `redact()` (move it to `scripts/lib-redact.sh` if both need it), then
   shellcheck.
-- [ ] **Commit:** `feat(ci): apply the approved plan, verify it, and keep the log value-free`.
+- [x] **Commit:** `feat(ci): apply the approved plan, verify it, and keep the log value-free`.
+
+**Executed (2026-11-28):** e798672..8923c86. `ci-apply.sh` refuses a missing plan, a symlink, a bad digest or an unencrypted plan before tofu runs. It applies a private copy (the TOCTOU gap closed), runs the verify plan, and deletes every file on every path. Service leaves are masked inside the job (`mask_json` shared, and also called by the policy step). Only the clause before the first `": "` of an error line is printed, through a shared helper that `ci-plan.sh` uses too. 1 fix round; 15 bats, and 203/203 in a fresh clone. Parked for the final review: an error headline with no `": "` is printed whole, through `redact()`.
 
 ### Task L5.6: The `apply.yml` workflow
 **Files:**
