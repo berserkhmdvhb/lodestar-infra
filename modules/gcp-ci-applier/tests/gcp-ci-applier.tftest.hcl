@@ -408,6 +408,34 @@ run "each_iam_admin_binding_gets_its_own_list" {
   }
 }
 
+run "an_empty_allowed_list_admits_no_grant_with_a_documented_condition" {
+  command = plan
+
+  variables {
+    iam_admin_roles = ["roles/resourcemanager.projectIamAdmin", "roles/compute.networkAdmin", "roles/cloudkms.admin"]
+    grantable_roles = {
+      "roles/resourcemanager.projectIamAdmin" = ["roles/viewer"]
+      "roles/compute.networkAdmin"            = []
+      "roles/cloudkms.admin"                  = []
+    }
+    project_roles       = ["roles/container.admin"]
+    resource_conditions = { "roles/cloudkms.admin" = "resource.type == 'cloudkms.googleapis.com/KeyRing'" }
+  }
+
+  assert {
+    condition = (
+      one(google_project_iam_member.applier_iam_admin["roles/compute.networkAdmin"].condition).expression == "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['none'])"
+      && one(google_project_iam_member.applier_iam_admin["roles/cloudkms.admin"].condition).expression == "(resource.type == 'cloudkms.googleapis.com/KeyRing') && api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['none'])"
+      && one(google_project_iam_member.applier_iam_admin["roles/resourcemanager.projectIamAdmin"].condition).expression == "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['roles/viewer'])"
+    )
+    error_message = "an empty list yields hasOnly(['none']), never hasOnly([]); a non-empty list is unchanged"
+  }
+  assert {
+    condition     = alltrue([for m in google_project_iam_member.applier_iam_admin : !strcontains(one(m.condition).expression, "hasOnly([])")])
+    error_message = "no binding carries the undocumented hasOnly([])"
+  }
+}
+
 run "grantable_roles_reject_a_key_outside_iam_admin_roles" {
   command = plan
 

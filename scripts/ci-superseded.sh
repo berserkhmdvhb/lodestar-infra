@@ -2,7 +2,8 @@
 # Decide whether a later commit on main supersedes this run's apply of a root (design 5.6, amended 2026-11-28).
 #
 # Usage: scripts/ci-superseded.sh <apps|prod> <sha> <main-ref>
-# <main-ref> is main's tip as fetched; apply.yml checks out main (ref: main) and passes HEAD, then detaches to <sha>.
+# <main-ref> is main's tip as fetched. apply.yml checks out main (ref: main, fetch-depth: 0, so origin/main is the tip),
+# detaches to <sha> first, so this script is the approved commit's own copy, and passes origin/main.
 #
 # Walks the commits after <sha> on <main-ref>, oldest first (first parent). Each one's diff against its first parent
 # goes through the same rules as apply.yml's plan filter: bootstrap/** dropped, then scripts/ci-changed.sh <root> as a

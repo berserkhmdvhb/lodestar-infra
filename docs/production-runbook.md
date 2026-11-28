@@ -992,8 +992,11 @@ tofu -chdir=envs/prod output
 ```
 
 Expect: this repository's root, then `GCP_PROJECT_ID`, `GKE_CLUSTER = "prod"`, `GKE_LOCATION = "europe-west1"`, the maps `GCP_WIF_PROVIDER`,
-`GCP_DEPLOYER_SA`, `DRIFT_WIF_PROVIDER` and `DRIFT_SA`, each a map with one entry per service key, `CI_WIF_PROVIDER`, `CI_SERVICE_ACCOUNT`,
-`CLOUDFLARED_TUNNEL_TOKEN_SECRET_ID` and `dns_endpoint`.
+`GCP_DEPLOYER_SA`, `DRIFT_WIF_PROVIDER` and `DRIFT_SA`, each a map with one entry per service key,
+`CLOUDFLARED_TUNNEL_TOKEN_SECRET_ID` and `dns_endpoint`. The production planner's identifiers are not here: they are
+the `bootstrap/prod` outputs `ci_workload_identity_provider` and `ci_service_account` (the secrets
+`TF_PROD_CI_WIF_PROVIDER` and `TF_PROD_CI_SA`, step 4), and the applier's are its `applier_workload_identity_provider`
+and `applier_service_account` ([ci-applies.md](operations/ci-applies.md), rollout step 5).
 
 ✏️ Set them in every service repository. The outputs are read once; any empty value stops the loop before a variable is set.
 

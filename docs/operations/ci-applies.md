@@ -130,8 +130,9 @@ production.
 | `identity` | any change under `modules/gcp-github-wif` (the deployers and the drift readers), and any workload identity pool or provider anywhere | `allow_identity_change` |
 
 A merge always runs with the three inputs false, so a merge whose plan hits a guard ends red with
-`the plan hits a policy guard that no allow_* input allows; see the summary`, and nothing waits for approval. Read
-the summary's hit lines. If the change is intended, run the plan again by hand with the matching input and
+`the plan hits a policy guard that no allow_* input allows; see the summary`, and nothing waits for approval. The
+merged PR gets `### envs/<root>: blocked by a policy guard, nothing to approve` with the hit lines and
+`Read each hit, then dispatch with the matching allow_* input to proceed`. Read the summary's hit lines. If the change is intended, run the plan again by hand with the matching input and
 `mode=apply`; it then waits for your approval like a merge:
 
 ✏️ (after approval, this applies; the inputs only let the plan reach the approval step)
@@ -178,7 +179,8 @@ them safe:
   on `main` would plan the same root. If one did, it skips with
   `superseded by <short sha>, a later change to envs/<root>; its run plans this root (check that run's status)`:
   that later run's plan contains this change too. The PR comment says
-  `### envs/<root>: superseded by a later change to this root`.
+  `### envs/<root>: superseded by a later change to this root`. The check runs the approved commit's own scripts:
+  the job detaches to that commit first (and fails if `HEAD` isn't it), then compares it with `origin/main`.
 - **The state lock** serialises two applies of the same root (the second waits up to 5 minutes).
 - **A stale plan is refused:** if the state changed after the plan was made (another apply, a break-glass apply),
   OpenTofu refuses the saved plan and nothing is applied. The job fails (exit code 5) with
@@ -285,7 +287,9 @@ apply left, and fix forward. For production use `envs/prod` from the production 
 ## 8. The bootstrap reminder
 
 `bootstrap/` and `bootstrap/prod/` are never applied from CI. A merge that touches `bootstrap/**` plans no env root
-for that reason; instead the run's summary and the merged PR get
+for that reason. A merge that touches a module the bootstrap roots call (`modules/gcp-ci-applier/`, its
+`roles/*.json` included, `modules/gcp-ci-planner/`, `modules/gcp-state-backend/`, `modules/gcp-gke-connect-role/`)
+plans the env roots (`No changes` there) but changes bootstrap. In both cases the run's summary and the merged PR get
 `bootstrap changed: apply by hand (docs/operations/ci-applies.md)`, so the change can't sit unapplied silently.
 
 What you do: apply it by hand, with a saved plan you have read, as in [`bootstrap/README.md`](../../bootstrap/README.md)
@@ -434,6 +438,21 @@ Removed secrets: `TF_CI_GITHUB_REPOSITORY`, `TF_CI_GITHUB_REPO_ID`, `TF_CI_SUB_C
 `main`. If either flag is already in `bootstrap/terraform.tfvars` as `false`, set it to `true` by hand first: the
 block below only appends a missing key.
 
+🔍 The applier's KMS condition is filled from bootstrap's `region`, while the GKE key ring is built in `TF_REGION`
+(the variable `apply.yml` passes to `envs/apps`). They must be the same; no value is printed:
+
+```bash
+unset GH_REPO
+b_region="$(sed -n 's/^region *= *"\(.*\)"$/\1/p' bootstrap/terraform.tfvars | head -n 1)"
+[ -n "${b_region}" ] || b_region="$(sed -n '/^variable "region"/,/^}/s/^ *default *= *"\(.*\)"$/\1/p' bootstrap/variables.tf)"
+e_region="$(gh variable get TF_REGION -R "${LODESTAR_REPO}")"
+if [ -n "${b_region}" ] && [ "${b_region}" = "${e_region}" ]; then printf 'region: same\n'; else printf 'region: DIFFERENT\n'; fi
+unset b_region e_region
+```
+
+Expect: `region: same`. `region: DIFFERENT` (or an error from `gh`): stop. Set `region` in
+`bootstrap/terraform.tfvars` to the region `envs/apps` is built in, then run the check again.
+
 ✏️ Local file, then a saved plan.
 
 ```bash
@@ -450,6 +469,28 @@ the provider, the service account, 1 Workload Identity binding, 3 project roles,
 state bucket grant, the state key grant and 1 billing role), then exactly one line,
 `# module.ci_planner.google_iam_workload_identity_pool_provider.ci will be updated in-place`. Stop on anything else.
 
+🔍 Lint each applier condition in the saved plan with Google's linter, `gcloud alpha iam policies lint-condition`
+([Lint conditions in allow policies](https://cloud.google.com/iam/docs/linting-policies); it needs the `alpha`
+component: `gcloud components install alpha`). Only the resource address and the number of findings are printed,
+never the condition:
+
+```bash
+PJ="$(mktemp)"
+C="$(mktemp)"
+tofu -chdir=bootstrap show -json ci-applier.tfplan > "${PJ}"
+jq -r '.resource_changes[] | select(.address | startswith("module.applier[0].")) | select((.change.after.condition // []) | length > 0) | .address' "${PJ}" | while IFS= read -r addr; do
+  jq --arg a "${addr}" '.resource_changes[] | select(.address == $a) | .change.after.condition[0] | {title, description, expression}' "${PJ}" > "${C}"
+  n="$(gcloud alpha iam policies lint-condition --condition-from-file="${C}" --format=json 2>/dev/null | jq '[.lintResults[]? | select(.severity == "ERROR" or .severity == "WARNING")] | length')"
+  printf '%s: %s\n' "${addr}" "${n:-lint failed}"
+done
+rm -f "${PJ}" "${C}"
+```
+
+Expect: 6 lines, one per `module.applier[0].google_project_iam_member.applier_iam_admin["roles/..."]`, each ending
+in `: 0`. Stop on any other count or `lint failed`: `rm -f bootstrap/ci-applier.tfplan`, and lint that condition
+by hand without `2>/dev/null` (its output names the failing check, `validationUnitName`, but also echoes the
+expression, which holds the project ID: don't paste it anywhere public).
+
 ✏️ Creates the applier and changes the planner's condition.
 
 ```bash
@@ -462,7 +503,8 @@ Expect: `Apply complete! Resources: 16 added, 1 changed, 0 destroyed.`, then `No
 permission error right after: wait 2 to 3 minutes, plan into a new file and apply that.
 
 **2d. The environments and their secrets.** `scripts/github-settings.sh` creates `infra-apply-apps` and
-`infra-apply-prod` (you as the required reviewer, self-review allowed, `main` only, a 5-minute wait on prod). Dry run
+`infra-apply-prod` (you as the required reviewer, self-review allowed, administrators can't bypass the rules
+(`can_admins_bypass: false`), `main` only, a 5-minute wait on prod). Dry run
 first (ops 13.4 has the full settings flow); it changes nothing:
 
 🔍
@@ -476,7 +518,8 @@ Expect: `DRY-RUN PUT /repos/<owner>/<repo>/environments/infra-apply-apps` and `.
 bodies, then the `gh secret set` lines to run by hand. The same run also shows the ruleset and repository
 settings it keeps as they are. `the repository owner is an organization: set a team reviewer
 by hand` means `--apply` will stop: create both environments in the browser instead (Settings, Environments: a team
-as required reviewer, deployment branches `main` only, a 5-minute wait timer on `infra-apply-prod`).
+as required reviewer, "Allow administrators to bypass" off, deployment branches `main` only, a 5-minute wait timer
+on `infra-apply-prod`).
 
 ✏️
 
@@ -567,8 +610,15 @@ When production is built ([production runbook](../production-runbook.md)): the s
 `infra-apply-prod`. Production is new, so nothing is imported or released: `bootstrap/prod` creates its planner and
 its applier from the start.
 
+**Prerequisite:** the owner follow-up 1 of section 10, a detection control for the CI identities' IAM, has landed
+before production gets an applier. Don't start step 5 without it.
+
 1. **`bootstrap/prod`** (production runbook step 2.1, with `enable_applier` and `planner_admits_apply` already `true`
-   in its tfvars): `Plan: 39 to add, 0 to change, 0 to destroy.`, all creates (computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses). Stop on anything else.
+   in its tfvars): first the region check of step 2c, in the production terminal, with `bootstrap/prod` in place of
+   `bootstrap` and `TF_PROD_REGION` in place of `TF_REGION` (expect `region: same`; stop otherwise). Then
+   `Plan: 39 to add, 0 to change, 0 to destroy.`, all creates (computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses). Stop on anything else.
+   Before the apply, lint its applier conditions as in step 2c (`-chdir=bootstrap/prod`, the saved plan's name);
+   expect 6 lines, each ending in `: 0`, and stop otherwise.
 2. **`envs/prod`**, the first build, by hand (production runbook step 3): `Plan: N to add, 0 to change, 0 to destroy.`
    with N from its step 3.3 (N = 23 + 10 * S + K, computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses), then `No changes.` Stop on any destroy or replace.
 3. **The secrets:** the planner's `TF_PROD_*` secrets (production runbook step 4), and the applier's, in the
@@ -614,6 +664,7 @@ What still controls them, per item (the guards of section 3):
 | service-account IAM and service-account keys | `privileged-iam` | |
 | the CI pools and providers, and everything under `gcp-github-wif` | `identity` | |
 | a service account itself (create, change) | none | the approval and the audit logs |
+| `iam.serviceAccountUser`: a node pool (or another resource) running as any service account, `tofu-applier` included | none | the approval and the audit logs |
 | disabling an API | `destroy` (it deletes a `google_project_service`) | |
 | enabling an API | none | the approval and the audit logs |
 | billing-account IAM | `privileged-iam` | |
@@ -632,7 +683,7 @@ approval, and `main` takes reviewed PRs only.
 
 **Owner follow-ups** (open):
 
-1. **A detection control for the CI identities' IAM:** for example a scheduled, read-only check that `bootstrap/` and
+1. **A detection control for the CI identities' IAM** (a prerequisite of rollout step 5): for example a scheduled, read-only check that `bootstrap/` and
    `bootstrap/prod/` plan `No changes`, so a grant made outside the code is noticed.
 2. **Per-secret grants** (`google_secret_manager_secret_iam_member`) instead of the project-level, conditioned
    `roles/secretmanager.secretAccessor` grants, so a compromised applier can't widen them unnoticed.

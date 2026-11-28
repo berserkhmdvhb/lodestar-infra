@@ -142,7 +142,7 @@ deploy_env() {
   local name="$1" wait="$2" body pol
   if [[ "$OWNER_OK" == true ]]; then
     body="$(jq -n --arg id "$OWNER_ID" --argjson w "$wait" '{
-      wait_timer: $w, prevent_self_review: false,
+      wait_timer: $w, prevent_self_review: false, can_admins_bypass: false,
       reviewers: [{type: "User", id: (try ($id | tonumber) catch $id)}],
       deployment_branch_policy: {protected_branches: false, custom_branch_policies: true}}')"
     call PUT "/repos/$REPO/environments/$name" "$body"

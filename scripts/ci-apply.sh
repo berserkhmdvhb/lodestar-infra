@@ -38,13 +38,14 @@ here="$(dirname "${BASH_SOURCE[0]}")"
 . "$here/lib-redact.sh"
 mask_json
 
+# refuse <message>: the log gets it as an ::error:: annotation; the summary (and so the issue) the plain message.
 refuse() {
-  echo "$1"
+  echo "::error::$1"
   printf '%s\n' "$1" >"$summary"
   exit 4
 }
 
-[[ ! -L "$plan" ]] || refuse "::error::the plan file is a symlink"
+[[ ! -L "$plan" ]] || refuse "the plan file is a symlink"
 [[ -f "$plan" ]] || refuse "no plan: re-run the workflow"
 owned=1
 work="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/ci-apply.XXXXXX")"
@@ -53,9 +54,9 @@ log="$work/tofu.log"
 copy="$work/plan"
 : >"$log"
 cp -P -- "$plan" "$copy"
-[[ -f "$copy" && ! -L "$copy" ]] || refuse "::error::the plan file is a symlink"
-[[ "$want" =~ ^[0-9a-f]{64}$ ]] || refuse "::error::the expected digest is not 64 lowercase hex characters"
-[[ "$(sha256sum "$copy" | cut -d' ' -f1)" == "$want" ]] || refuse "::error::the plan digest does not match"
+[[ -f "$copy" && ! -L "$copy" ]] || refuse "the plan file is a symlink"
+[[ "$want" =~ ^[0-9a-f]{64}$ ]] || refuse "the expected digest is not 64 lowercase hex characters"
+[[ "$(sha256sum "$copy" | cut -d' ' -f1)" == "$want" ]] || refuse "the plan digest does not match"
 "$here/ci-plan-encrypted.sh" "$copy" || { printf 'the plan file is not an OpenTofu encrypted plan\n' >"$summary"; exit 4; }
 
 fail() {

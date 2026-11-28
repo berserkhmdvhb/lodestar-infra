@@ -74,41 +74,64 @@ commit() { for f in "$@"; do mkdir -p "$(dirname "$f")"; echo "$RANDOM" >> "$f";
   [ "$status" -eq 2 ]
 }
 
-# The state apply.yml's checkout leaves (ref: main, fetch-depth: 0): a clone of the remote with HEAD at main's tip,
-# and this run's commit somewhere in its history. The script is given HEAD, never a ref equal to the run's commit.
-@test "against a clone checked out at main's tip: a later apps commit supersedes, a prod-only one does not" {
+# The state apply.yml leaves: a clone of the remote checked out at main (ref: main, fetch-depth: 0), so origin/main is
+# main's tip, then detached to this run's commit. The script runs from that commit and is given origin/main.
+# usage: approved_clone <sha>: clone the remote into work, detach to <sha>, assert HEAD
+approved_clone() {
+  git clone -q --branch main "$BATS_TEST_TMPDIR/remote.git" "$BATS_TEST_TMPDIR/work"
+  cd "$BATS_TEST_TMPDIR/work"
+  # the detach of apply.yml's "Check out this run's commit", without a checkout: HEAD to the commit, then its tree
+  git update-ref --no-deref HEAD "$1"
+  git read-tree --reset -u HEAD
+  [ "$(git rev-parse HEAD)" = "$1" ]
+}
+
+@test "against a clone detached to the run's commit: origin/main is the tip; a later apps commit supersedes, a prod-only one does not" {
   git init -q --bare "$BATS_TEST_TMPDIR/remote.git"
   git push -q "$BATS_TEST_TMPDIR/remote.git" main
   commit envs/prod/main.tf
   git push -q "$BATS_TEST_TMPDIR/remote.git" main
-  git clone -q --branch main "$BATS_TEST_TMPDIR/remote.git" "$BATS_TEST_TMPDIR/work"
-  cd "$BATS_TEST_TMPDIR/work"
-  [ "$(git rev-parse HEAD)" != "$BASE" ]
-  "$SCRIPT" apps "$BASE" HEAD
+  approved_clone "$BASE"
+  [ "$(git rev-parse origin/main)" = "$(git -C "$BATS_TEST_TMPDIR/repo" rev-parse HEAD)" ]
+  "$SCRIPT" apps "$BASE" origin/main
   grep -qx 'superseded=false' "$GITHUB_OUTPUT"
   cd "$BATS_TEST_TMPDIR/repo"
   commit envs/apps/main.tf
   later="$(git rev-parse --short HEAD)"
   git push -q "$BATS_TEST_TMPDIR/remote.git" main
-  cd "$BATS_TEST_TMPDIR/work"
-  git pull -q --ff-only
+  rm -rf "$BATS_TEST_TMPDIR/work"
+  approved_clone "$BASE"
   : > "$GITHUB_OUTPUT"
-  run "$SCRIPT" apps "$BASE" HEAD
+  run "$SCRIPT" apps "$BASE" origin/main
   [ "$status" -eq 0 ]
   grep -qx 'superseded=true' "$GITHUB_OUTPUT"
   grep -qx "by=${later}" "$GITHUB_OUTPUT"
 }
 
-@test "against a clone checked out at main's tip: a run commit force-pushed off main fails closed" {
+@test "the detached run's own copy of the script runs, not main's tip" {
+  git init -q --bare "$BATS_TEST_TMPDIR/remote.git"
+  mkdir -p scripts
+  cp "$(dirname "$SCRIPT")/ci-superseded.sh" "$(dirname "$SCRIPT")/ci-changed.sh" scripts/
+  git add -A; git commit -qm scripts
+  approved="$(git rev-parse HEAD)"
+  printf '#!/usr/bin/env bash\necho "TIP-SCRIPT-RAN"\n' > scripts/ci-superseded.sh
+  commit README.md
+  git push -q "$BATS_TEST_TMPDIR/remote.git" main
+  approved_clone "$approved"
+  run scripts/ci-superseded.sh apps "$approved" origin/main
+  [ "$status" -eq 0 ]
+  run ! grep -q 'TIP-SCRIPT-RAN' <<<"$output"
+  grep -qx 'superseded=false' "$GITHUB_OUTPUT"
+}
+
+@test "against a clone detached to the run's commit: a commit force-pushed off main fails closed" {
   commit envs/apps/main.tf
   gone="$(git rev-parse HEAD)"
   git init -q --bare "$BATS_TEST_TMPDIR/remote.git"
   git push -q "$BATS_TEST_TMPDIR/remote.git" main "${gone}:refs/heads/old"
   git push -q -f "$BATS_TEST_TMPDIR/remote.git" "${BASE}:refs/heads/main"
-  git clone -q --branch main "$BATS_TEST_TMPDIR/remote.git" "$BATS_TEST_TMPDIR/work"
-  cd "$BATS_TEST_TMPDIR/work"
-  git cat-file -e "${gone}^{commit}"
-  run "$SCRIPT" apps "$gone" HEAD
+  approved_clone "$gone"
+  run "$SCRIPT" apps "$gone" origin/main
   [ "$status" -eq 1 ]
   grep -q 'not on main' <<<"$output"
   [ ! -s "$GITHUB_OUTPUT" ]

@@ -178,9 +178,29 @@ clean_output() {
   rm "$PLAN"
   apply
   [ "$status" -eq 4 ]
-  [ "$output" = "no plan: re-run the workflow" ]
+  [ "$output" = "::error::no plan: re-run the workflow" ]
   [ ! -e "$D/args" ]
   clean
+}
+
+@test "every refusal keeps ::error:: on stdout only: the summary, and so the issue, gets the plain message" {
+  rm "$PLAN"
+  apply
+  [ "$(cat "$S")" = "no plan: re-run the workflow" ]
+  printf '{"encrypted_data":"QUJD","encryption_version":"v0","meta":{}}' > "$PLAN"
+  apply "$PLAN" "$(printf '0%.0s' $(seq 1 64))" "$S"
+  [ "$output" = "::error::the plan digest does not match" ]
+  [ "$(cat "$S")" = "the plan digest does not match" ]
+  printf '{"encrypted_data":"QUJD","encryption_version":"v0","meta":{}}' > "$PLAN"
+  apply "$PLAN" "${SUM^^}" "$S"
+  [ "$(cat "$S")" = "the expected digest is not 64 lowercase hex characters" ]
+  printf '{"encrypted_data":"QUJD","encryption_version":"v0","meta":{}}' > "$D/target"
+  ln -s "$D/target" "$PLAN"
+  apply
+  [ "$status" -eq 4 ]
+  [ "$(cat "$S")" = "the plan file is a symlink" ]
+  run ! grep -q '::error::' "$S"
+  [ ! -e "$D/args" ]
 }
 
 @test "a symlinked plan exits 4, never calls tofu, and its target is kept" {

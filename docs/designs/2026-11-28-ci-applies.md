@@ -213,6 +213,10 @@ unapplied silently.
     whether any commit on `main` after this run's commit changed that root's paths (the same path rules as the
     plan's filter). If one did, it skips with a notice ("superseded by <short sha>; that run applies it"): that
     run's plan for the root contains this one. Otherwise it applies.
+  - **Amended 2026-11-28 (final review): the check runs the approved commit's scripts.** The job checks out `main`
+    (`ref: main`, `fetch-depth: 0`, so `origin/main` is main's tip), detaches to this run's commit and asserts
+    `HEAD` is it, and only then runs `scripts/ci-superseded.sh` against `origin/main`. No script from main's tip runs
+    in a job that holds `id-token: write`.
   - **Safety doesn't depend on ordering.** The state lock (`-lock-timeout=5m`) serialises applies, and OpenTofu
     refuses a stale saved plan. That's reported as "stale: re-run the workflow".
   - A stale plan, from a race the groups don't cover, is refused by OpenTofu with nothing applied. The runbook
@@ -294,6 +298,8 @@ unapplied silently.
   applier needs IAM-admin-class roles. Each of those bindings carries an IAM condition, so the applier can grant or
   revoke only an allowed list of roles:
   `api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly([...])`.
+  - **Amended 2026-11-28 (final review):** an empty allowed list is written as `hasOnly(['none'])`, never
+    `hasOnly([])`, which Google doesn't document (docs/operations/ci-applier-roles.md, "An empty allowed list").
   - **The allowed list** is exactly the roles the env roots grant today. It lives in the bootstrap root as one
     variable.
   - **A test compares** that list with every role literal granted under `envs/` and `modules/`, and fails on any

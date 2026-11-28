@@ -8,7 +8,10 @@ locals {
   attribute_condition = "assertion.repository_owner_id=='${var.github_owner_id}' && assertion.repository_id=='${var.github_repo_id}' && assertion.event_name in ['push', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^${local.repository_regex}/\\\\.github/workflows/apply\\\\.yml@refs/heads/main$')"
 
   # Per IAM admin binding, the roles it may hand out, as a CEL list.
-  grantable_cel = { for k, l in var.grantable_roles : k => join(", ", [for r in l : "'${r}'"]) }
+  # An empty list becomes ['none']: Google documents hasOnly() only with a list of role names, never an empty one, and
+  # no role is named "none" (every role name starts roles/, projects/ or organizations/), so the binding admits no
+  # grant (docs/operations/ci-applier-roles.md, "An empty allowed list").
+  grantable_cel = { for k, l in var.grantable_roles : k => length(l) == 0 ? "'none'" : join(", ", [for r in l : "'${r}'"]) }
 }
 
 # Its own pool: a principal:// member belongs to the pool, so sharing the planner's pool would let a planner token

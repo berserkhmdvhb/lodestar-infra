@@ -11,7 +11,8 @@ provider. One pool per trust boundary closes that.
   `<sub_claim_prefix>:environment:infra-apply-<root>`, so only a job that passed the environment's approval gate.
 - `project_roles` are bound as they are. Each `iam_admin_roles` binding carries an IAM condition,
   `modifiedGrantsByRole ... hasOnly(grantable_roles[<that role>])`, so it can grant or revoke only the roles of its
-  own list (one list per binding, at most 10).
+  own list (one list per binding, at most 10). An empty list becomes `hasOnly(['none'])`, which admits no grant
+  (Google documents `hasOnly()` only with a non-empty list; no role is named `none`).
 - A role named in `resource_conditions` is limited to the resources its CEL names: `(<cel>)` on a project role,
   `(<cel>) && <the grant limit>` on an IAM admin role. Each root's lists are in `roles/<root>.json`
   ([`docs/operations/ci-applier-roles.md`](../../docs/operations/ci-applier-roles.md) says why).

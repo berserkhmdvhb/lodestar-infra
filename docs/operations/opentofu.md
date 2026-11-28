@@ -38,7 +38,9 @@ value. Run the whole block: a paste that leaves out the first lines leaves `D` u
 ## 11. OpenTofu: state, import, apply
 
 Run from: this repository's root. Needs: ADC and the quota project (2.5), the tools (1.2), and the live export
-(section 10). Every command here is run by hand; CI never holds credentials and never applies.
+(section 10). Every command here is run by hand. Since Phase 5, CI applies `envs/apps` and `envs/prod` after the
+owner's approval, as `tofu-applier` ([ci-applies.md](ci-applies.md)); `bootstrap/` and `bootstrap/prod/` are only
+ever applied by hand, and the commands here stay valid for break-glass and for the bootstrap roots.
 
 Concepts:
 
@@ -576,11 +578,15 @@ Expect: `Apply complete! Resources: 12 added, 0 changed, 0 destroyed.` then `No 
 
 **The 16 secrets and the 2 variables.**
 
+As run, the first two lines read the `envs/apps` outputs `CI_WIF_PROVIDER` and `CI_SERVICE_ACCOUNT`. Phase 5 moved the
+planner to `bootstrap/` and removed those outputs, so the lines now read `bootstrap`'s `ci_workload_identity_provider`
+and `ci_service_account` ([ci-identity-runbook.md](../ci-identity-runbook.md)).
+
 🔐 Each value goes from OpenTofu's output or `terraform.tfvars` straight into `gh`; nothing is printed.
 
 ```bash
-printf '%s' "$(tofu -chdir=envs/apps output -raw CI_WIF_PROVIDER)" | gh secret set GCP_CI_WIF_PROVIDER --repo "${LODESTAR_REPO}"
-printf '%s' "$(tofu -chdir=envs/apps output -raw CI_SERVICE_ACCOUNT)" | gh secret set GCP_CI_SA --repo "${LODESTAR_REPO}"
+printf '%s' "$(tofu -chdir=bootstrap output -raw ci_workload_identity_provider)" | gh secret set GCP_CI_WIF_PROVIDER --repo "${LODESTAR_REPO}"
+printf '%s' "$(tofu -chdir=bootstrap output -raw ci_service_account)" | gh secret set GCP_CI_SA --repo "${LODESTAR_REPO}"
 set_secret() {
   sed -n "s/^${2} *= *\"\(.*\)\"\$/\1/p" envs/apps/terraform.tfvars | head -n 1 | tr -d '\n' | gh secret set "${1}" --repo "${LODESTAR_REPO}"
 }

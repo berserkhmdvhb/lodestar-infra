@@ -336,7 +336,7 @@ tfvars() { grep -E '^ +TF_VAR_[a-z_]+: ' <<<"$1" | sed 's/^ *//' | sort -u; }
 @test "apply.yml: the bootstrap reminder only writes a notice and a summary" {
   b="$(job "$A" bootstrap-reminder)"
   grep -qF "github.event_name == 'push'" <<<"$(job_if "$b")"
-  grep -q "grep -q '^bootstrap/'" <<<"$b"
+  grep -qF "grep -qE '^(bootstrap|modules/(" <<<"$b"
   grep -q '::notice::bootstrap changed: apply by hand (docs/operations/ci-applies.md)' <<<"$b"
   grep -q 'GITHUB_STEP_SUMMARY' <<<"$b"
   run ! grep -qE 'auth@|tofu|gh ' <<<"$b"
@@ -439,24 +439,23 @@ run_block() { step "$1" "$2" | awk '/^        run: \|$/ {on=1; next} on' | sed '
 @test "apply.yml: each apply job checks for a later change to its root before anything else, and skips if superseded" {
   for r in apps prod; do
     b="$(job "$A" "apply-${r}")"
-    first="$(grep -m2 -E '^      - (name|uses):' <<<"$b")"
-    [ "$(head -n1 <<<"$first")" = "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1" ]
-    [ "$(tail -n1 <<<"$first")" = "      - name: Check that no later commit on main supersedes this apply" ]
+    first="$(grep -m3 -E '^      - (name|uses):' <<<"$b")"
+    [ "$(sed -n 1p <<<"$first")" = "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1" ]
+    [ "$(sed -n 2p <<<"$first")" = "      - name: Check out this run's commit" ]
+    [ "$(sed -n 3p <<<"$first")" = "      - name: Check that no later commit on main supersedes this apply" ]
     co="$(grep -A4 -F 'uses: actions/checkout@' <<<"$b")"
     grep -qx '          ref: main' <<<"$co"
     grep -qx '          fetch-depth: 0' <<<"$co"
     grep -qx '          persist-credentials: false' <<<"$co"
     [ "$(grep -c 'uses: actions/checkout@' <<<"$b")" -eq 1 ]
-    next="$(grep -E '^      - (name|uses):' <<<"$b" | sed -n 3p)"
-    [ "$next" = "      - name: Check out this run's commit" ]
     d="$(step "$b" "Check out this run's commit")"
-    grep -qx "        if: steps.superseded.outputs.superseded == 'false'" <<<"$d"
+    run ! grep -q '        if:' <<<"$d"
     grep -qx '          git checkout --quiet --detach "${SHA}"' <<<"$d"
     grep -qF 'if [[ "$(git rev-parse HEAD)" != "${SHA}" ]]; then' <<<"$d"
     grep -qx '          SHA: ${{ github.sha }}' <<<"$d"
     sc="$(step "$b" "Check that no later commit on main supersedes this apply")"
     run ! grep -qE 'git fetch|extraheader' <<<"$b"
-    grep -qx "          scripts/ci-superseded.sh ${r} \"\${SHA}\" HEAD" <<<"$sc"
+    grep -qx "          scripts/ci-superseded.sh ${r} \"\${SHA}\" origin/main" <<<"$sc"
     for n in "Check that the applier is configured" "Download the encrypted plan" "Install OpenTofu (the pinned release only)" \
       "Init, apply and verify (summary only)"; do
       grep -qx "        if: steps.superseded.outputs.superseded == 'false'" <<<"$(step "$b" "$n")"
@@ -503,4 +502,69 @@ run_block() { step "$1" "$2" | awk '/^        run: \|$/ {on=1; next} on' | sed '
   grep -q '::notice::apps was superseded by ${BY}; approve prod after that run has applied apps' <<<"$n"
   grep -q 'GITHUB_STEP_SUMMARY' <<<"$n"
   run ! grep -q 'exit' <<<"$n"
+}
+
+@test "apply.yml: the bootstrap reminder covers every module the bootstrap roots call, and each starts a run" {
+  mapfile -t mods < <(cd "$ROOT" && sed -nE 's#^ *source *= *"(\.\./)+modules/([^/"]+)/?"$#\2#p' bootstrap/*.tf bootstrap/prod/*.tf | sort -u)
+  [ "${#mods[@]}" -ge 4 ]
+  l="$(grep -F 'git diff --no-renames --name-only HEAD^1 HEAD | grep -qE' <<<"$(job "$A" bootstrap-reminder)")"
+  re="$(sed -nE "s/.*grep -qE '([^']+)'.*/\1/p" <<<"$l")"
+  [ -n "$re" ]
+  on="$(awk '/^on:/ {on=1; next} /^[a-z]/ {on=0} on' "$ROOT/.github/workflows/$A")"
+  mapfile -t globs < <(sed -n '/^    paths:/,/^  [a-z]/p' <<<"$on" | sed -nE 's/^      - "(.*)"$/\1/p')
+  for f in bootstrap/x.tf bootstrap/prod/x.tf $(for m in "${mods[@]}"; do printf 'modules/%s/main.tf modules/%s/roles/apps.json ' "$m" "$m"; done); do
+    grep -qE "$re" <<<"$f" || { echo "the reminder misses $f"; return 1; }
+    hit=0
+    for g in "${globs[@]}"; do
+      gre="$(sed -e 's/[.]/\\./g' -e 's/[*][*]/@@/g' -e 's/[*]/[^\/]*/g' -e 's/@@/.*/g' <<<"$g")"
+      if [[ "$f" =~ ^${gre}$ ]]; then hit=1; break; fi
+    done
+    [ "$hit" -eq 1 ] || { echo "not in on.push.paths: $f"; return 1; }
+  done
+  for f in modules/gcp-gke/main.tf envs/apps/main.tf; do
+    run ! grep -qE "$re" <<<"$f"
+  done
+}
+
+@test "apply.yml: a guard-blocked merge comments its sanitised hit lines, from a job that holds only pull-requests: write" {
+  mkdir -p "$BATS_TEST_TMPDIR/w/scripts" "$BATS_TEST_TMPDIR/bin"
+  cat > "$BATS_TEST_TMPDIR/w/scripts/ci-plan-policy.sh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' 'Plan: 0 to add, 1 to change, 0 to destroy, 0 to replace.' '```text' '- identity: module.github_wif["***"].x (update)' '- destroy: google_y.z (delete)' '```' >> "$2"
+exit "${STUB_CODE}"
+STUB
+  chmod +x "$BATS_TEST_TMPDIR/w/scripts/ci-plan-policy.sh"
+  cat > "$BATS_TEST_TMPDIR/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+if [[ "$1" == api ]]; then echo 7; exit 0; fi
+while [[ $# -gt 0 ]]; do if [[ "$1" == --body-file ]]; then cp "$2" "$GH_BODY"; fi; shift; done
+STUB
+  chmod +x "$BATS_TEST_TMPDIR/bin/gh"
+  for r in apps prod; do
+    b="$(job "$A" "plan-${r}")"
+    grep -qx '      guards: ${{ steps.policy.outputs.guards }}' <<<"$b"
+    grep -qx '        id: policy' <<<"$(step "$b" "Policy checks (summary only)")"
+    code="$(run_block "$b" "Policy checks (summary only)")"
+    for c in 0 3; do
+      : > "$BATS_TEST_TMPDIR/o"; : > "$BATS_TEST_TMPDIR/s"; : > "$BATS_TEST_TMPDIR/summary.md"
+      (cd "$BATS_TEST_TMPDIR/w" && STUB_CODE="$c" RUNNER_TEMP="$BATS_TEST_TMPDIR" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/o" \
+        GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/s" bash -e -o pipefail -c "$code") || [ "$?" -eq "$c" ]
+      if [ "$c" -eq 0 ]; then run ! grep -q '^guards=' "$BATS_TEST_TMPDIR/o"; fi
+    done
+    guards="$(sed -n 's/^guards=//p' "$BATS_TEST_TMPDIR/o")"
+    [ "$(base64 -d <<<"$guards")" = "$(printf '%s\n' '- identity: module.github_wif["***"].x (update)' '- destroy: google_y.z (delete)')" ]
+    c="$(job "$A" "comment-plan-${r}")"
+    grep -qF "needs.plan-${r}.outputs.guards != ''" <<<"$(job_if "$c")"
+    grep -qF '!cancelled()' <<<"$(job_if "$c")"
+    [ "$(sed -n '/^    permissions:/,/^    steps:/p' <<<"$c" | sed '1d;$d')" = "      pull-requests: write" ]
+    cc="$(run_block "$c" "Comment the plan on the merged PR")"
+    GUARDS="$guards" SUMMARY="" GH_BODY="$BATS_TEST_TMPDIR/body" RUNNER_TEMP="$BATS_TEST_TMPDIR" RUN_URL=https://example.invalid/run \
+      PATH="$BATS_TEST_TMPDIR/bin:$PATH" bash -e -o pipefail -c "$cc"
+    [ "$(cat "$BATS_TEST_TMPDIR/body")" = "$(printf '%s\n' "### envs/${r}: blocked by a policy guard, nothing to approve" '' '```text' \
+      '- identity: module.github_wif["***"].x (update)' '- destroy: google_y.z (delete)' '```' '' \
+      'Read each hit, then dispatch with the matching allow_* input to proceed: https://example.invalid/run')" ]
+    GUARDS="" SUMMARY="$(printf 'S' | base64 -w0)" GH_BODY="$BATS_TEST_TMPDIR/body" RUNNER_TEMP="$BATS_TEST_TMPDIR" RUN_URL=u \
+      PATH="$BATS_TEST_TMPDIR/bin:$PATH" bash -e -o pipefail -c "$cc"
+    grep -qx "### envs/${r}: plan, waiting for approval" "$BATS_TEST_TMPDIR/body"
+  done
 }

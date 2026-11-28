@@ -173,7 +173,7 @@ ruleset_json() { grep -m1 '"name":"main"' <<<"$output"; }
 
 env_body() { grep -A1 "PUT /repos/example-owner/example-repo/environments/$1\$" <<<"$output" | tail -1; }
 
-@test "dry run shows both environments: owner reviewer from the API, no self-review block, main only, prod waits 5" {
+@test "dry run shows both environments: owner reviewer from the API, no self-review block, no admin bypass, main only, prod waits 5" {
   export GH_OWNER_ID=98765
   run bash "$SCRIPT"
   [ "$status" -eq 0 ]
@@ -182,6 +182,8 @@ env_body() { grep -A1 "PUT /repos/example-owner/example-repo/environments/$1\$" 
   [ "$(jq -c .reviewers <<<"$a")" = '[{"type":"User","id":98765}]' ]
   [ "$(jq -c .reviewers <<<"$p")" = '[{"type":"User","id":98765}]' ]
   [ "$(jq -r .prevent_self_review <<<"$a$p" | sort -u)" = false ]
+  [ "$(jq -r .can_admins_bypass <<<"$a")" = false ]
+  [ "$(jq -r .can_admins_bypass <<<"$p")" = false ]
   [ "$(jq -c .deployment_branch_policy <<<"$a")" = '{"protected_branches":false,"custom_branch_policies":true}' ]
   [ "$(jq -c .deployment_branch_policy <<<"$p")" = '{"protected_branches":false,"custom_branch_policies":true}' ]
   [ "$(jq -r .wait_timer <<<"$a")" = 0 ]

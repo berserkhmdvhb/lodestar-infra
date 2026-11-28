@@ -11,17 +11,19 @@ name: Apply
 # APPLY_ENABLED (a repository variable): unset or any other value, only the `disabled` notice job runs; `plan`, the
 # plan jobs plan and summarise only (no upload, no apply job); `true`, the full flow. A dispatch with mode=plan
 # plans only. The allow_* inputs exist only on a dispatch; a merge always runs with them false.
-# bootstrap/** is applied by hand: its paths never plan an env root here; a merge touching it gets a notice and a
-# PR comment (bootstrap-reminder, comment-bootstrap). The report job opens "Apply failed" only for a failed apply.
+# bootstrap/** is applied by hand: its paths never plan an env root here; a merge touching it, or a module the
+# bootstrap roots call (gcp-ci-applier, gcp-ci-planner, gcp-state-backend, gcp-gke-connect-role), gets a notice and a
+# PR comment (bootstrap-reminder, comment-bootstrap). A merge whose plan hits a policy guard gets a PR comment with
+# the hit lines (comment-plan-<root>). The report job opens "Apply failed" only for a failed apply.
 #
 # Superseded, per root (design 5.6, amended): there are no concurrency groups, since GitHub cancels a pending job by
 # queue time, not by commit, and a push plans only the roots its own commit touched, so a group could drop a change.
 # Instead each apply job, after approval and before download, checks out main (ref: main, fetch-depth: 0, with the
-# job token, not persisted) and runs scripts/ci-superseded.sh against that tip (HEAD). If a commit on main after this
-# run's commit would plan the same root (the plan filter's own rules), it skips with "superseded by <short sha>, a
-# later change to envs/<root>; its run plans this root (check that run's status)", since that plan contains this
-# one. Otherwise it detaches to this run's commit and asserts HEAD is it. A commit that is no longer on
-# main fails closed. Safety doesn't depend on ordering: the state lock (-lock-timeout=5m) serialises applies, and
+# job token, not persisted), so origin/main is main's tip; it then detaches to this run's commit and asserts HEAD is
+# it, so every script it runs is the approved commit's. Then scripts/ci-superseded.sh runs against origin/main. If a
+# commit on main after this run's commit would plan the same root (the plan filter's own rules), it skips with
+# "superseded by <short sha>, a later change to envs/<root>; its run plans this root (check that run's status)", since
+# that plan contains this one. A commit that is no longer on main fails closed. Safety doesn't depend on ordering: the state lock (-lock-timeout=5m) serialises applies, and
 # OpenTofu refuses a stale saved plan with nothing applied, reported as "stale: re-run the workflow".
 # When apps comes back superseded, apply-prod still runs (the owner's approval is the gate), with a notice to approve
 # prod only after the superseding run has applied apps, since a shared module change would reach prod first.
@@ -97,7 +99,7 @@ jobs:
         id: remind
         shell: bash
         run: |
-          if git diff --no-renames --name-only HEAD^1 HEAD | grep -q '^bootstrap/'; then
+          if git diff --no-renames --name-only HEAD^1 HEAD | grep -qE '^(bootstrap|modules/(gcp-ci-applier|gcp-ci-planner|gcp-state-backend|gcp-gke-connect-role))/'; then
             echo "::notice::bootstrap changed: apply by hand (docs/operations/ci-applies.md)"
             echo "bootstrap changed: apply by hand (docs/operations/ci-applies.md)" >> "${GITHUB_STEP_SUMMARY}"
             echo "changed=true" >> "${GITHUB_OUTPUT}"
@@ -134,6 +136,7 @@ jobs:
       sha256: ${{ steps.digest.outputs.sha256 }}
       uploaded: ${{ steps.upload.outcome == 'success' }}
       summary: ${{ steps.encode.outputs.summary }}
+      guards: ${{ steps.policy.outputs.guards }}
     steps:
       - name: Check that the CI identity is configured
         id: cfg
@@ -225,6 +228,7 @@ jobs:
         run: scripts/ci-plan-encrypted.sh "${RUNNER_TEMP}/apps.tfplan"
 
       - name: Policy checks (summary only)
+        id: policy
         if: steps.plan.outcome == 'success'
         env:
           TF_VAR_project_id: ${{ secrets.TF_PROJECT_ID }}
@@ -260,6 +264,11 @@ jobs:
             echo
             cat "${RUNNER_TEMP}/summary.md"
           } >> "${GITHUB_STEP_SUMMARY}"
+          if [[ "${code}" -eq 3 ]]; then
+            # the guard hit lines only, already redacted by the policy script, for comment-plan-apps
+            hits="$(grep -E '^- (destroy|deletion-protection|privileged-iam|identity): ' "${RUNNER_TEMP}/summary.md" | head -c 60000 || true)"
+            echo "guards=$(base64 -w0 <<<"${hits}")" >> "${GITHUB_OUTPUT}"
+          fi
           exit "${code}"
 
       - name: Record the plan digest
@@ -300,7 +309,7 @@ jobs:
   comment-plan-apps:
     name: Comment the envs/apps plan
     needs: plan-apps
-    if: github.event_name == 'push' && needs.plan-apps.outputs.uploaded == 'true'
+    if: ${{ !cancelled() && github.event_name == 'push' && (needs.plan-apps.outputs.uploaded == 'true' || needs.plan-apps.outputs.guards != '') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -312,16 +321,27 @@ jobs:
           GH_REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
           SUMMARY: ${{ needs.plan-apps.outputs.summary }}
+          GUARDS: ${{ needs.plan-apps.outputs.guards }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           pr="$(gh api "repos/${GH_REPO}/commits/${SHA}/pulls" --jq '.[0].number // empty')"
           if [[ -z "${pr}" ]]; then echo "no pull request for this commit"; exit 0; fi
           {
-            echo "### envs/apps: plan, waiting for approval"
-            echo
-            base64 -d <<<"${SUMMARY}"
-            echo
-            echo "Approve or reject the run: ${RUN_URL}"
+            if [[ -n "${GUARDS}" ]]; then
+              echo "### envs/apps: blocked by a policy guard, nothing to approve"
+              echo
+              echo '```text'
+              base64 -d <<<"${GUARDS}"
+              echo '```'
+              echo
+              echo "Read each hit, then dispatch with the matching allow_* input to proceed: ${RUN_URL}"
+            else
+              echo "### envs/apps: plan, waiting for approval"
+              echo
+              base64 -d <<<"${SUMMARY}"
+              echo
+              echo "Approve or reject the run: ${RUN_URL}"
+            fi
           } > "${RUNNER_TEMP}/comment.md"
           gh pr comment "${pr}" --body-file "${RUNNER_TEMP}/comment.md"
           rm -f "${RUNNER_TEMP}/comment.md"
@@ -338,6 +358,7 @@ jobs:
       sha256: ${{ steps.digest.outputs.sha256 }}
       uploaded: ${{ steps.upload.outcome == 'success' }}
       summary: ${{ steps.encode.outputs.summary }}
+      guards: ${{ steps.policy.outputs.guards }}
     steps:
       - name: Check that the production CI identity is configured
         id: cfg
@@ -419,6 +440,7 @@ jobs:
         run: scripts/ci-plan-encrypted.sh "${RUNNER_TEMP}/prod.tfplan"
 
       - name: Policy checks (summary only)
+        id: policy
         if: steps.plan.outcome == 'success'
         env:
           TF_VAR_project_id: ${{ secrets.TF_PROD_PROJECT_ID }}
@@ -447,6 +469,11 @@ jobs:
             echo
             cat "${RUNNER_TEMP}/summary.md"
           } >> "${GITHUB_STEP_SUMMARY}"
+          if [[ "${code}" -eq 3 ]]; then
+            # the guard hit lines only, already redacted by the policy script, for comment-plan-prod
+            hits="$(grep -E '^- (destroy|deletion-protection|privileged-iam|identity): ' "${RUNNER_TEMP}/summary.md" | head -c 60000 || true)"
+            echo "guards=$(base64 -w0 <<<"${hits}")" >> "${GITHUB_OUTPUT}"
+          fi
           exit "${code}"
 
       - name: Record the plan digest
@@ -487,7 +514,7 @@ jobs:
   comment-plan-prod:
     name: Comment the envs/prod plan
     needs: plan-prod
-    if: github.event_name == 'push' && needs.plan-prod.outputs.uploaded == 'true'
+    if: ${{ !cancelled() && github.event_name == 'push' && (needs.plan-prod.outputs.uploaded == 'true' || needs.plan-prod.outputs.guards != '') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -499,16 +526,27 @@ jobs:
           GH_REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
           SUMMARY: ${{ needs.plan-prod.outputs.summary }}
+          GUARDS: ${{ needs.plan-prod.outputs.guards }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           pr="$(gh api "repos/${GH_REPO}/commits/${SHA}/pulls" --jq '.[0].number // empty')"
           if [[ -z "${pr}" ]]; then echo "no pull request for this commit"; exit 0; fi
           {
-            echo "### envs/prod: plan, waiting for approval"
-            echo
-            base64 -d <<<"${SUMMARY}"
-            echo
-            echo "Approve or reject the run: ${RUN_URL}"
+            if [[ -n "${GUARDS}" ]]; then
+              echo "### envs/prod: blocked by a policy guard, nothing to approve"
+              echo
+              echo '```text'
+              base64 -d <<<"${GUARDS}"
+              echo '```'
+              echo
+              echo "Read each hit, then dispatch with the matching allow_* input to proceed: ${RUN_URL}"
+            else
+              echo "### envs/prod: plan, waiting for approval"
+              echo
+              base64 -d <<<"${SUMMARY}"
+              echo
+              echo "Approve or reject the run: ${RUN_URL}"
+            fi
           } > "${RUNNER_TEMP}/comment.md"
           gh pr comment "${pr}" --body-file "${RUNNER_TEMP}/comment.md"
           rm -f "${RUNNER_TEMP}/comment.md"
@@ -535,20 +573,19 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Check that no later commit on main supersedes this apply
-        id: superseded
-        env:
-          SHA: ${{ github.sha }}
-        run: |
-          scripts/ci-superseded.sh apps "${SHA}" HEAD
-
       - name: Check out this run's commit
-        if: steps.superseded.outputs.superseded == 'false'
         env:
           SHA: ${{ github.sha }}
         run: |
           git checkout --quiet --detach "${SHA}"
           if [[ "$(git rev-parse HEAD)" != "${SHA}" ]]; then echo "::error::HEAD is not this run's commit; nothing is applied"; exit 1; fi
+
+      - name: Check that no later commit on main supersedes this apply
+        id: superseded
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          scripts/ci-superseded.sh apps "${SHA}" origin/main
 
       - name: Check that the applier is configured
         if: steps.superseded.outputs.superseded == 'false'
@@ -800,20 +837,19 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Check that no later commit on main supersedes this apply
-        id: superseded
-        env:
-          SHA: ${{ github.sha }}
-        run: |
-          scripts/ci-superseded.sh prod "${SHA}" HEAD
-
       - name: Check out this run's commit
-        if: steps.superseded.outputs.superseded == 'false'
         env:
           SHA: ${{ github.sha }}
         run: |
           git checkout --quiet --detach "${SHA}"
           if [[ "$(git rev-parse HEAD)" != "${SHA}" ]]; then echo "::error::HEAD is not this run's commit; nothing is applied"; exit 1; fi
+
+      - name: Check that no later commit on main supersedes this apply
+        id: superseded
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          scripts/ci-superseded.sh prod "${SHA}" origin/main
 
       - name: Note when apps was superseded
         if: steps.superseded.outputs.superseded == 'false' && needs.apply-apps.outputs.result == 'superseded'

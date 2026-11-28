@@ -96,6 +96,26 @@ the registry, and Artifact Registry does not honour `modifiedGrantsByRole`.
 **Limit:** each list has at most 10 roles. Google allows at most 10 values in `hasOnly()` ("Set limits on granting
 roles"), and the module validates this. The longest list today is prod's project-level list, with 8.
 
+**An empty allowed list.** Three bindings may grant nothing: `compute.networkAdmin`,
+`iam.workloadIdentityPoolAdmin` and `secretmanager.admin` (an empty list in `roles/<root>.json`). Google documents
+`hasOnly()` only with a non-empty list of role names; it never says whether `hasOnly([])` is accepted:
+- "Set limits on granting roles" (<https://cloud.google.com/iam/docs/setting-limits-on-granting-roles>, "Write a
+  condition expression to limit role granting"): "replace roles with a list of the roles that the principal is
+  allowed to grant or revoke ... You can include up to 10 values in the list of allowed roles. All of these values
+  must be string constants."
+- "Attribute reference for IAM Conditions" (<https://cloud.google.com/iam/docs/conditions-attribute-reference>,
+  `hasOnly()`): "items: A list of items with type T. Each item is a value that the API attribute is allowed to
+  contain." Its examples all have at least one role.
+- "Lint conditions in allow policies" (<https://cloud.google.com/iam/docs/linting-policies>): `HasOnlyListLengthCheck`
+  flags more than 10 elements, and names no minimum.
+
+So the module never writes `hasOnly([])`. An empty list becomes `hasOnly(['none'])`, a documented form: one string
+constant. It admits no grant, because no role is named `none`: a role name is always a full path, `roles/...`,
+`projects/{PROJECT_ID}/roles/...` or `organizations/{ORGANIZATION_ID}/roles/...` (the `name` field of the IAM `Role`
+resource, <https://cloud.google.com/iam/docs/reference/rest/v1/roles>). A request that modifies no binding still
+passes, as documented ("If the iam.googleapis.com/modifiedGrantsByRole attribute contains the default value ([]),
+the function returns true"). Rollout step 2c (and step 5) lints every applier condition before the apply.
+
 ## Where modifiedGrantsByRole is honoured
 
 Per "Attribute reference for IAM Conditions" ("IAM API attributes"):
@@ -145,9 +165,9 @@ projects and Secret Manager, but **not for IAM, Service Usage, Artifact Registry
 | `iam.serviceAccountUser` | yes: `actAs` on every service account, so a node pool could run as `tofu-applier` | no | no | no |
 | `serviceusage.serviceUsageAdmin` | yes: disabling `iam`/`sts`/`iamcredentials` | yes: disabling `cloudkms` or `storage` makes the backend unusable | no | no |
 | `cloudkms.admin` | no | **no**: resource-scoped away | no | yes, by resource and by role |
-| `compute.networkAdmin` | no | no | no | roles (empty list); the network types are not in the resource list |
+| `compute.networkAdmin` | no | no | no | roles (empty list: `hasOnly(['none'])`, above); the network types are not in the resource list |
 | `container.clusterAdmin` | no | no, but `keyHandles` (above) | no | not needed |
-| `secretmanager.admin` | no | no, but `keyHandles` (above) | no | roles (empty list). It can also read every secret value (`versions.access`) |
+| `secretmanager.admin` | no | no, but `keyHandles` (above) | no | roles (empty list: `hasOnly(['none'])`). It can also read every secret value (`versions.access`) |
 | `billing.costsManager` | no | no | no | no. It covers every budget on the billing account |
 
 ## Not enforced by IAM

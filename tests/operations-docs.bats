@@ -56,12 +56,16 @@ headings() { outside "$@" | grep -E '^#{1,6} ' | sed -E 's/^#+ +//; s/^[0-9]+(\.
 # The only intended edits to code blocks (zsh does not treat # as a comment by default, echo is against the rules, and a
 # bare <placeholder> is a redirect in zsh, so four placeholders became quoted variables set on the line before):
 # the three comment lines of the 9.1 vars-file block moved to prose before it, and `echo "exit=$?"` became printf.
+# Phase 5 (final review): the 12.4 secrets block reads the planner's outputs from bootstrap/, where it moved, since
+# envs/apps no longer has CI_WIF_PROVIDER or CI_SERVICE_ACCOUNT.
 # Applied to the old blocks before comparing, so any OTHER block change still fails.
 oldblocks() {
   blocks "$OLD" | sed \
     -e 's/# Repository variables\f//' \
     -e 's/# Environment variables (the same provider, a different deployer each)\f//' \
     -e 's/# Script input, never sent as a variable: the production reviewer (you)\f//' \
+    -e 's/tofu -chdir=envs\/apps output -raw CI_WIF_PROVIDER/tofu -chdir=bootstrap output -raw ci_workload_identity_provider/' \
+    -e 's/tofu -chdir=envs\/apps output -raw CI_SERVICE_ACCOUNT/tofu -chdir=bootstrap output -raw ci_service_account/' \
     -e 's/echo "exit=\$?"/printf '"'"'exit=%s\\n'"'"' "$?"/g' \
     -e 's|gh run rerun <run-id> --repo "${GH_REPO}"|RUN_ID="paste-the-run-id-here"\fgh run rerun "${RUN_ID}" --repo "${GH_REPO}"|' \
     -e 's|gh run view <run-id> --repo "${GH_REPO}"|RUN_ID="paste-a-run-id-here"\fgh run view "${RUN_ID}" --repo "${GH_REPO}"|' \
@@ -69,7 +73,7 @@ oldblocks() {
     -e 's|gh secret set RELEASE_APP_PRIVATE_KEY --env release --repo "${GH_REPO}" < ~/Downloads/<the-file>.private-key.pem \\\f  \&\& rm -f ~/Downloads/<the-file>.private-key.pem|KEY_FILE="${HOME}/Downloads/paste-the-file-name.private-key.pem"\fgh secret set RELEASE_APP_PRIVATE_KEY --env release --repo "${GH_REPO}" < "${KEY_FILE}" \\\f  \&\& rm -f "${KEY_FILE}"|'
 }
 
-@test "every fenced block of the old file (with the 6 documented edits) is still in the new set, verbatim, once" {
+@test "every fenced block of the old file (with the 7 documented edits) is still in the new set, verbatim, once" {
   oldblocks | LC_ALL=C sort > "$BATS_TEST_TMPDIR/old"
   blocks "${NEW[@]}" | LC_ALL=C sort > "$BATS_TEST_TMPDIR/new"
   [ "$(wc -l < "$BATS_TEST_TMPDIR/old")" -gt 100 ]
@@ -85,6 +89,7 @@ oldblocks() {
   # Allowlist of old lines that were intentionally rewritten: the intro and the hardening and CI-identity pointers
   # (relative links gained ../), the production pointer (its "below" is gone and its link gained ../), and the
   # numbered Contents list (now the section map table).
+  # Phase 5: the "CI never applies" line of section 11, corrected to the CI-applies model.
   # Also two lines that name the echo line of the 5.4 probe, which became a printf line (the second is a table row;
   # the table test has its own substitution for it).
   allow=(
@@ -96,6 +101,7 @@ oldblocks() {
     "which reuses the commands of sections 5, 7, 8 and 12 below with production's names."
     'API. The detail and the acceptance rules are in [`hardening-runbook.md`](hardening-runbook.md); this is the'
     'the identity and the rollback are in [`ci-identity-runbook.md`](ci-identity-runbook.md); this is the command'
+    '(section 10). Every command here is run by hand; CI never holds credentials and never applies.'
   )
   outside "$OLD" | grep -v '^[[:space:]]*$' > "$BATS_TEST_TMPDIR/oldp"
   outside "${NEW[@]}" > "$BATS_TEST_TMPDIR/newp"
