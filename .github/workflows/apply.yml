@@ -14,8 +14,11 @@ name: Apply
 #
 # Concurrency, newest wins: each apply job is in the group apply-<root> with cancel-in-progress: false. GitHub keeps
 # at most one running and one pending job per group, and a newer pending job cancels the older pending one. So of
-# the runs queued for a root only the newest is kept, and an apply that is already running is never cancelled. A
-# plan made stale by a race the group doesn't cover is refused by OpenTofu with nothing applied: re-run.
+# the runs queued for a root only the newest is kept, and an apply that is already running is never cancelled.
+# Whether GitHub counts a job waiting for approval as pending or as running is not verified. Safety does not depend
+# on it: the state lock serialises applies, and OpenTofu rejects a stale saved plan, with nothing applied: re-run.
+# Comments and issues come from comment-plan-<root> and report-<root>, which hold no cloud credential and run no
+# tofu; the jobs with id-token: write hold no write-scoped GitHub token except actions: write on the apply jobs.
 # Never on pull_request: the planner's and the applier's WIF conditions admit only push and workflow_dispatch of
 # this file on main, and the applier only the subject of its environment. Setup: docs/ci-identity-runbook.md.
 on:
@@ -95,10 +98,10 @@ jobs:
     permissions:
       contents: read
       id-token: write
-      pull-requests: write
     outputs:
       sha256: ${{ steps.digest.outputs.sha256 }}
       uploaded: ${{ steps.upload.outcome == 'success' }}
+      summary: ${{ steps.encode.outputs.summary }}
     steps:
       - name: Check that the CI identity is configured
         id: cfg
@@ -248,13 +251,38 @@ jobs:
           retention-days: 2
           if-no-files-found: error
 
-      - name: Comment the plan on the merged PR
+      - name: Pass the summary to the comment job
+        id: encode
         if: steps.upload.outcome == 'success' && github.event_name == 'push'
-        continue-on-error: true
+        run: |
+          f="${RUNNER_TEMP}/summary.md"
+          if [[ "$(wc -c < "${f}")" -gt 60000 ]]; then
+            { head -c 60000 "${f}"; printf '\n\n(truncated: the full summary is in the run)\n'; } > "${f}.cut"
+          else
+            cp "${f}" "${f}.cut"
+          fi
+          echo "summary=$(base64 -w0 "${f}.cut")" >> "${GITHUB_OUTPUT}"
+          rm -f "${f}.cut"
+
+      - name: Remove the plan, its JSON and the summary files
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/apps.tfplan" "${RUNNER_TEMP}/plan.json" "${RUNNER_TEMP}/summary.md"
+
+  comment-plan-apps:
+    name: Comment the envs/apps plan
+    needs: plan-apps
+    if: github.event_name == 'push' && needs.plan-apps.outputs.uploaded == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Comment the plan on the merged PR
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
+          SUMMARY: ${{ needs.plan-apps.outputs.summary }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           pr="$(gh api "repos/${GH_REPO}/commits/${SHA}/pulls" --jq '.[0].number // empty')"
@@ -262,15 +290,12 @@ jobs:
           {
             echo "### envs/apps: plan, waiting for approval"
             echo
-            cat "${RUNNER_TEMP}/summary.md"
+            base64 -d <<<"${SUMMARY}"
             echo
             echo "Approve or reject the run: ${RUN_URL}"
           } > "${RUNNER_TEMP}/comment.md"
           gh pr comment "${pr}" --body-file "${RUNNER_TEMP}/comment.md"
-
-      - name: Remove the plan, its JSON and the summary files
-        if: always()
-        run: rm -f "${RUNNER_TEMP}/apps.tfplan" "${RUNNER_TEMP}/plan.json" "${RUNNER_TEMP}/summary.md" "${RUNNER_TEMP}/comment.md"
+          rm -f "${RUNNER_TEMP}/comment.md"
 
   plan-prod:
     name: Plan envs/prod
@@ -280,10 +305,10 @@ jobs:
     permissions:
       contents: read
       id-token: write
-      pull-requests: write
     outputs:
       sha256: ${{ steps.digest.outputs.sha256 }}
       uploaded: ${{ steps.upload.outcome == 'success' }}
+      summary: ${{ steps.encode.outputs.summary }}
     steps:
       - name: Check that the production CI identity is configured
         id: cfg
@@ -425,13 +450,38 @@ jobs:
           retention-days: 2
           if-no-files-found: error
 
-      - name: Comment the plan on the merged PR
+      - name: Pass the summary to the comment job
+        id: encode
         if: steps.upload.outcome == 'success' && github.event_name == 'push'
-        continue-on-error: true
+        run: |
+          f="${RUNNER_TEMP}/summary.md"
+          if [[ "$(wc -c < "${f}")" -gt 60000 ]]; then
+            { head -c 60000 "${f}"; printf '\n\n(truncated: the full summary is in the run)\n'; } > "${f}.cut"
+          else
+            cp "${f}" "${f}.cut"
+          fi
+          echo "summary=$(base64 -w0 "${f}.cut")" >> "${GITHUB_OUTPUT}"
+          rm -f "${f}.cut"
+
+      - name: Remove the plan, its JSON and the summary files
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/prod.tfplan" "${RUNNER_TEMP}/plan.json" "${RUNNER_TEMP}/summary.md"
+
+  comment-plan-prod:
+    name: Comment the envs/prod plan
+    needs: plan-prod
+    if: github.event_name == 'push' && needs.plan-prod.outputs.uploaded == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Comment the plan on the merged PR
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
+          SUMMARY: ${{ needs.plan-prod.outputs.summary }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           pr="$(gh api "repos/${GH_REPO}/commits/${SHA}/pulls" --jq '.[0].number // empty')"
@@ -439,15 +489,12 @@ jobs:
           {
             echo "### envs/prod: plan, waiting for approval"
             echo
-            cat "${RUNNER_TEMP}/summary.md"
+            base64 -d <<<"${SUMMARY}"
             echo
             echo "Approve or reject the run: ${RUN_URL}"
           } > "${RUNNER_TEMP}/comment.md"
           gh pr comment "${pr}" --body-file "${RUNNER_TEMP}/comment.md"
-
-      - name: Remove the plan, its JSON and the summary files
-        if: always()
-        run: rm -f "${RUNNER_TEMP}/prod.tfplan" "${RUNNER_TEMP}/plan.json" "${RUNNER_TEMP}/summary.md" "${RUNNER_TEMP}/comment.md"
+          rm -f "${RUNNER_TEMP}/comment.md"
 
   apply-apps:
     name: Apply envs/apps
@@ -463,8 +510,8 @@ jobs:
       contents: read
       id-token: write
       actions: write
-      pull-requests: write
-      issues: write
+    outputs:
+      summary: ${{ steps.encode.outputs.summary }}
     steps:
       - name: Check that the applier is configured
         env:
@@ -576,19 +623,48 @@ jobs:
           id="$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}/artifacts" --jq ".artifacts[] | select(.name == \"${NAME}\") | .id")"
           if [[ -n "${id}" ]]; then gh api -X DELETE "repos/${GH_REPO}/actions/artifacts/${id}"; fi
 
+      - name: Pass the summary to the report job
+        id: encode
+        if: always()
+        run: |
+          f="${RUNNER_TEMP}/summary.md"
+          [[ -s "${f}" ]] || echo "The job failed before the apply ran." > "${f}"
+          if [[ "$(wc -c < "${f}")" -gt 60000 ]]; then
+            { head -c 60000 "${f}"; printf '\n\n(truncated: the full summary is in the run)\n'; } > "${f}.cut"
+          else
+            cp "${f}" "${f}.cut"
+          fi
+          echo "summary=$(base64 -w0 "${f}.cut")" >> "${GITHUB_OUTPUT}"
+          rm -f "${f}.cut"
+
+      - name: Remove the plan and the summary files
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/artifact" "${RUNNER_TEMP}/summary.md" "${RUNNER_TEMP}/init.log"
+
+  report-apps:
+    name: Report the envs/apps apply
+    needs: apply-apps
+    if: ${{ !cancelled() && (needs.apply-apps.result == 'success' || needs.apply-apps.result == 'failure') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RESULT: ${{ needs.apply-apps.result }}
+      SUMMARY: ${{ needs.apply-apps.outputs.summary }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
       - name: Open, update or close the apply issue
-        if: ${{ !cancelled() }}
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          STATUS: ${{ job.status }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           TITLE: Apply failed in envs/apps
         run: |
           number="$(gh issue list --state open --author app/github-actions --limit 100 --json number,title \
             --jq "[.[] | select(.title == \"${TITLE}\")][0].number // empty")"
-          if [[ "${STATUS}" == "success" ]]; then
+          if [[ "${RESULT}" == "success" ]]; then
             if [[ -n "${number}" ]]; then
               gh issue close "${number}" --comment "Applied and verified in the latest run: ${RUN_URL}"
             fi
@@ -596,7 +672,7 @@ jobs:
             {
               echo "The approved apply of envs/apps failed. The summary lists counts, addresses and error headlines only, never values."
               echo
-              if [[ -s "${RUNNER_TEMP}/summary.md" ]]; then cat "${RUNNER_TEMP}/summary.md"; else echo "The job failed before the apply ran."; fi
+              if [[ -n "${SUMMARY}" ]]; then base64 -d <<<"${SUMMARY}"; else echo "No summary: see the run."; fi
               echo
               echo "Run: ${RUN_URL}"
             } > "${RUNNER_TEMP}/issue.md"
@@ -605,32 +681,26 @@ jobs:
             else
               gh issue create --title "${TITLE}" --body-file "${RUNNER_TEMP}/issue.md"
             fi
+            rm -f "${RUNNER_TEMP}/issue.md"
           fi
 
       - name: Comment the result on the merged PR
-        if: ${{ !cancelled() && github.event_name == 'push' }}
+        if: github.event_name == 'push'
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
-          STATUS: ${{ job.status }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           pr="$(gh api "repos/${GH_REPO}/commits/${SHA}/pulls" --jq '.[0].number // empty')"
           if [[ -z "${pr}" ]]; then echo "no pull request for this commit"; exit 0; fi
           {
-            if [[ "${STATUS}" == "success" ]]; then echo "### envs/apps: applied and verified"; else echo "### envs/apps: apply failed"; fi
+            if [[ "${RESULT}" == "success" ]]; then echo "### envs/apps: applied and verified"; else echo "### envs/apps: apply failed"; fi
             echo
-            if [[ -s "${RUNNER_TEMP}/summary.md" ]]; then cat "${RUNNER_TEMP}/summary.md"; else echo "The job failed before the apply ran."; fi
+            if [[ -n "${SUMMARY}" ]]; then base64 -d <<<"${SUMMARY}"; else echo "No summary: see the run."; fi
             echo
             echo "Run: ${RUN_URL}"
           } > "${RUNNER_TEMP}/comment.md"
           gh pr comment "${pr}" --body-file "${RUNNER_TEMP}/comment.md"
-
-      - name: Remove the plan and the summary files
-        if: always()
-        run: rm -rf "${RUNNER_TEMP}/artifact" "${RUNNER_TEMP}/summary.md" "${RUNNER_TEMP}/issue.md" "${RUNNER_TEMP}/comment.md" "${RUNNER_TEMP}/init.log"
+          rm -f "${RUNNER_TEMP}/comment.md"
 
   apply-prod:
     name: Apply envs/prod
@@ -646,8 +716,8 @@ jobs:
       contents: read
       id-token: write
       actions: write
-      pull-requests: write
-      issues: write
+    outputs:
+      summary: ${{ steps.encode.outputs.summary }}
     steps:
       - name: Check that the applier is configured
         env:
@@ -752,19 +822,48 @@ jobs:
           id="$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}/artifacts" --jq ".artifacts[] | select(.name == \"${NAME}\") | .id")"
           if [[ -n "${id}" ]]; then gh api -X DELETE "repos/${GH_REPO}/actions/artifacts/${id}"; fi
 
+      - name: Pass the summary to the report job
+        id: encode
+        if: always()
+        run: |
+          f="${RUNNER_TEMP}/summary.md"
+          [[ -s "${f}" ]] || echo "The job failed before the apply ran." > "${f}"
+          if [[ "$(wc -c < "${f}")" -gt 60000 ]]; then
+            { head -c 60000 "${f}"; printf '\n\n(truncated: the full summary is in the run)\n'; } > "${f}.cut"
+          else
+            cp "${f}" "${f}.cut"
+          fi
+          echo "summary=$(base64 -w0 "${f}.cut")" >> "${GITHUB_OUTPUT}"
+          rm -f "${f}.cut"
+
+      - name: Remove the plan and the summary files
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/artifact" "${RUNNER_TEMP}/summary.md" "${RUNNER_TEMP}/init.log"
+
+  report-prod:
+    name: Report the envs/prod apply
+    needs: apply-prod
+    if: ${{ !cancelled() && (needs.apply-prod.result == 'success' || needs.apply-prod.result == 'failure') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RESULT: ${{ needs.apply-prod.result }}
+      SUMMARY: ${{ needs.apply-prod.outputs.summary }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
       - name: Open, update or close the apply issue
-        if: ${{ !cancelled() }}
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          STATUS: ${{ job.status }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           TITLE: Apply failed in envs/prod
         run: |
           number="$(gh issue list --state open --author app/github-actions --limit 100 --json number,title \
             --jq "[.[] | select(.title == \"${TITLE}\")][0].number // empty")"
-          if [[ "${STATUS}" == "success" ]]; then
+          if [[ "${RESULT}" == "success" ]]; then
             if [[ -n "${number}" ]]; then
               gh issue close "${number}" --comment "Applied and verified in the latest run: ${RUN_URL}"
             fi
@@ -772,7 +871,7 @@ jobs:
             {
               echo "The approved apply of envs/prod failed. The summary lists counts, addresses and error headlines only, never values."
               echo
-              if [[ -s "${RUNNER_TEMP}/summary.md" ]]; then cat "${RUNNER_TEMP}/summary.md"; else echo "The job failed before the apply ran."; fi
+              if [[ -n "${SUMMARY}" ]]; then base64 -d <<<"${SUMMARY}"; else echo "No summary: see the run."; fi
               echo
               echo "Run: ${RUN_URL}"
             } > "${RUNNER_TEMP}/issue.md"
@@ -781,29 +880,23 @@ jobs:
             else
               gh issue create --title "${TITLE}" --body-file "${RUNNER_TEMP}/issue.md"
             fi
+            rm -f "${RUNNER_TEMP}/issue.md"
           fi
 
       - name: Comment the result on the merged PR
-        if: ${{ !cancelled() && github.event_name == 'push' }}
+        if: github.event_name == 'push'
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
-          STATUS: ${{ job.status }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           pr="$(gh api "repos/${GH_REPO}/commits/${SHA}/pulls" --jq '.[0].number // empty')"
           if [[ -z "${pr}" ]]; then echo "no pull request for this commit"; exit 0; fi
           {
-            if [[ "${STATUS}" == "success" ]]; then echo "### envs/prod: applied and verified"; else echo "### envs/prod: apply failed"; fi
+            if [[ "${RESULT}" == "success" ]]; then echo "### envs/prod: applied and verified"; else echo "### envs/prod: apply failed"; fi
             echo
-            if [[ -s "${RUNNER_TEMP}/summary.md" ]]; then cat "${RUNNER_TEMP}/summary.md"; else echo "The job failed before the apply ran."; fi
+            if [[ -n "${SUMMARY}" ]]; then base64 -d <<<"${SUMMARY}"; else echo "No summary: see the run."; fi
             echo
             echo "Run: ${RUN_URL}"
           } > "${RUNNER_TEMP}/comment.md"
           gh pr comment "${pr}" --body-file "${RUNNER_TEMP}/comment.md"
-
-      - name: Remove the plan and the summary files
-        if: always()
-        run: rm -rf "${RUNNER_TEMP}/artifact" "${RUNNER_TEMP}/summary.md" "${RUNNER_TEMP}/issue.md" "${RUNNER_TEMP}/comment.md" "${RUNNER_TEMP}/init.log"
+          rm -f "${RUNNER_TEMP}/comment.md"

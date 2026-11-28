@@ -140,7 +140,7 @@ tfvars() { grep -E '^ +TF_VAR_[a-z_]+: ' <<<"$1" | sed 's/^ *//' | sort -u; }
 }
 
 @test "apply.yml: the apply jobs are the only ones with an environment and actions: write" {
-  [ "$(ids "$A" | tr '\n' ' ')" = "disabled bootstrap-reminder plan-apps plan-prod apply-apps apply-prod " ]
+  [ "$(ids "$A" | tr '\n' ' ')" = "disabled bootstrap-reminder plan-apps comment-plan-apps plan-prod comment-plan-prod apply-apps report-apps apply-prod report-prod " ]
   for j in $(ids "$A"); do
     b="$(job "$A" "$j")"
     case "$j" in
@@ -287,11 +287,20 @@ tfvars() { grep -E '^ +TF_VAR_[a-z_]+: ' <<<"$1" | sed 's/^ *//' | sort -u; }
     d="$(step "$b" "Delete the artifact")"
     grep -qx "        if: steps.apply.outcome == 'success'" <<<"$d"
     grep -q 'gh api -X DELETE' <<<"$d"
-    grep -qx "          TITLE: Apply failed in envs/${r}" <<<"$b"
-    grep -q -- '--author app/github-actions' <<<"$b"
+    grep -qx '      summary: ${{ steps.encode.outputs.summary }}' <<<"$b"
     grep -q "sha256=" <<<"$(job "$A" "plan-${r}")"
-    grep -q 'commits/${SHA}/pulls' <<<"$b"
-    grep -q 'commits/${SHA}/pulls' <<<"$(job "$A" "plan-${r}")"
+    grep -qx '      summary: ${{ steps.encode.outputs.summary }}' <<<"$(job "$A" "plan-${r}")"
+    c="$(job "$A" "report-${r}")"
+    grep -qx "    needs: apply-${r}" <<<"$c"
+    grep -qx "          TITLE: Apply failed in envs/${r}" <<<"$c"
+    grep -q -- '--author app/github-actions' <<<"$c"
+    grep -q 'commits/${SHA}/pulls' <<<"$c"
+    grep -qx "      SUMMARY: \${{ needs.apply-${r}.outputs.summary }}" <<<"$c"
+    c="$(job "$A" "comment-plan-${r}")"
+    grep -qx "    needs: plan-${r}" <<<"$c"
+    grep -qF "needs.plan-${r}.outputs.uploaded == 'true'" <<<"$(job_if "$c")"
+    grep -q 'commits/${SHA}/pulls' <<<"$c"
+    grep -qx "          SUMMARY: \${{ needs.plan-${r}.outputs.summary }}" <<<"$c"
   done
 }
 
@@ -310,4 +319,16 @@ tfvars() { grep -E '^ +TF_VAR_[a-z_]+: ' <<<"$1" | sed 's/^ *//' | sort -u; }
   [ -z "$bad" ]
   [ "$(grep -cE '^ +(- )?uses: ' "$f")" -ge 10 ]
   [ "$(grep -c 'uses: actions/checkout@' "$f")" -eq "$(grep -c 'persist-credentials: false' "$f")" ]
+}
+
+@test "apply.yml: no job with a cloud token holds a write-scoped token for PRs or issues" {
+  for j in $(ids "$A"); do
+    b="$(job "$A" "$j")"
+    if grep -q 'id-token: write' <<<"$b"; then run ! grep -qE 'pull-requests: write|issues: write' <<<"$b"; fi
+  done
+  for j in comment-plan-apps comment-plan-prod report-apps report-prod; do
+    b="$(job "$A" "$j")"
+    run ! grep -qE 'id-token|contents:|actions:|uses:|tofu|scripts/' <<<"$b"
+  done
+  grep -q 'the state lock serialises applies, and OpenTofu rejects a stale saved plan' "$ROOT/.github/workflows/$A"
 }
