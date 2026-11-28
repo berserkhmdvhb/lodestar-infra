@@ -592,22 +592,57 @@ with mock providers.
 - `tests/applier-roles.bats` (new).
 
 **Interfaces:**
-- **Produced:** `modules/gcp-ci-applier/roles/<root>.json`, holding
-  `{"project_roles": [...], "iam_admin_roles": [...], "grantable_roles": [...], "billing_roles": [...]}`.
+- **Produced:** `modules/gcp-ci-applier/roles/<root>.json`, holding `{"project_roles": [...], "iam_admin_roles":
+  [...], "grantable_roles": [...], "billing_roles": [...], "resource_conditions": {"<role>": "<CEL>"}}`.
+  - Values may hold the placeholders `${project_id}` and `${region}` (and any other bootstrap variable the doc
+    names); the bootstrap roots substitute them with `replace()`. Nothing project-specific is committed.
+- **Produced, in `gcp-ci-applier`:** a new input `resource_conditions` (map(string), default `{}`; every key must be
+  in `project_roles` or `iam_admin_roles`, validated). A role's binding gets `(<resource CEL>)`, and for an
+  `iam_admin_roles` binding it's ANDed with the `modifiedGrantsByRole` clause.
 
-- [ ] **Derive** each root's resource types from its module tree (`envs/<root>/*.tf` and every module it calls), and
-  map each to the narrowest predefined role.
-  - `grantable_roles` is exactly the set of role literals granted under `envs/<root>` and the modules it calls.
+**Rulings (2026-11-28, from the builder's NEEDS_CONTEXT):**
+- **The state backend is never reachable through a role.** The goal behind the old `roles/cloudkms.*` exclusion was
+  that CI can't destroy, disable or re-permission the state key or bucket. A role-name ban doesn't achieve that.
+  - Every applier role that can act on Cloud KMS or Cloud Storage at project level carries a resource-name
+    condition that admits only the root's own resources. For KMS: the location (for `keyRings.create`) and the GKE
+    secrets key ring, never the state key ring.
+  - Its only state access is the module's two state grants.
+  - With that in place, `roles/cloudkms.cryptoKeyEncrypterDecrypter` is allowed in `grantable_roles`. The root
+    grants it to the GKE service agent on the GKE secrets key.
+- **Check each admin role for the same reach.** For every admin role, record in the doc whether it can reach the
+  CI identities, the state backend or audit settings. Where Google supports a resource-name condition for that
+  service, add one. Where it doesn't, list the role in the doc's "not enforced by IAM" section and in L5.4's
+  privileged guard.
+  - Cite Google's "Resource attributes for IAM Conditions" page per service, and the `modifiedGrantsByRole` support
+    per resource type.
+- **The custom role** in prod goes in as `projects/${project_id}/roles/gkeDnsConnect`.
+- **Role extraction** reads variable defaults too (`roles/container.clusterViewer` is granted only through one).
+- **`google_project_iam_audit_config` and custom-role changes** aren't limited by `modifiedGrantsByRole`. They go in
+  the doc's "not enforced by IAM" section and L5.4's guard.
+
+- [ ] **Derive** each root's resource types from its module tree (`envs/<root>/*.tf` and every module it calls,
+  excluding `modules/gcp-ci-planner`), and map each to the narrowest predefined role.
+  - `grantable_roles` is exactly the set of roles granted under that tree.
   - Record every role's reason in the doc. No `roles/owner`, `roles/editor` or `*Admin` role outside
     `iam_admin_roles` without a reason.
+- [ ] **Extend `gcp-ci-applier`** with `resource_conditions`, tests first:
+  - an exact expression for a project role;
+  - an exact expression for an IAM-admin role (both clauses);
+  - an unknown key rejected.
 - [ ] **`tests/applier-roles.bats`** (tests first):
-  - each JSON parses and has the four keys;
-  - `grantable_roles` equals the role literals found under that root's module tree. The test names the missing or
-    extra role;
-  - none of the four lists contains `roles/owner` or `roles/editor`;
-  - `grantable_roles` excludes `roles/storage.admin`, `roles/storage.objectAdmin`, `roles/cloudkms.*` and
-    `roles/iam.*Admin`.
-- [ ] **Commit:** `docs(ci-identity): the applier's roles per root, derived and tested`.
+  - each JSON parses and has the five keys;
+  - `grantable_roles` equals the roles found under that root's module tree: `roles/…` literals in `role =` lines,
+    role lists and variable defaults, plus an explicit, commented map from each non-literal role reference (e.g.
+    `module.connect_role.role_name`) to its JSON form. An unmapped non-literal reference fails the test. The test
+    names the missing or extra role;
+  - none of the lists contains `roles/owner` or `roles/editor`;
+  - `grantable_roles` excludes `roles/storage.admin`, `roles/storage.objectAdmin`, `roles/cloudkms.admin` and
+    `roles/iam.*Admin`;
+  - if any `roles/cloudkms.*` or `roles/storage.*` admin role is in `project_roles` or `iam_admin_roles`, it has a
+    `resource_conditions` entry, and that entry never names the state key ring or bucket variables;
+  - with the test fixtures, no placeholder is left unsubstituted after the bootstrap's `replace()` chain. That
+    check lives in L5.3's bootstrap test; here, assert that only known placeholders appear.
+- [ ] **Commit:** `feat(ci-identity): the applier's roles per root, resource-scoped, derived and tested`.
 
 ### Task L5.3: The bootstrap roots hold every CI identity
 **Files:**
@@ -654,13 +689,16 @@ with mock providers.
   - env inputs: `ALLOW_DESTROY`, `ALLOW_PRIVILEGED_IAM`, `ALLOW_IDENTITY_CHANGE` (`true`|`false`);
   - exits 0 to pass and 3 for a guard hit;
   - appends one line per hit to the summary.
-- `scripts/ci-privileged-roles.txt` (new): the privileged roles from §5.4, one per line.
+- `scripts/ci-privileged-roles.txt` (new): the privileged roles from §5.4, one per line, plus each role L5.2's doc
+  lists as "not enforced by IAM".
+- The privileged guard also fires on any change to `google_project_iam_audit_config`, to
+  `google_project_iam_custom_role`, or to the resource types in L5.2's "not enforced by IAM" list.
 - bats: `tests/ci-plan-policy.bats` and `tests/ci-plan-encrypted.bats` (new), plus `tests/ci-plan.bats` (extended),
   with fixtures under `tests/fixtures/plans/`.
 
 - [ ] **Tests first.**
   - **Each guard firing:** a `delete`; a replace; a privileged role granted; a `modules/gcp-github-wif` resource
-    changed; `deletion_protection` going from true to false.
+    changed; `deletion_protection` going from true to false; an audit-config change; a custom-role change.
   - Each passes with its own `allow_*` and still fails without it, and a clean plan passes.
   - **Output contains only addresses, actions and role names:** a fixture with a sentinel value in an attribute must
     never echo it, even when jq errors (Review focus 2).

@@ -289,8 +289,17 @@ unapplied silently.
     variable.
   - **A test compares** that list with every role literal granted under `envs/` and `modules/`, and fails on any
     difference. So a root that needs a new role first gets it added to the list in bootstrap, by hand.
-  - **What it rules out:** CI can never grant Owner, Editor, IAM admin roles, or rights on the state bucket or key,
-    even with an approved plan.
+  - **What it rules out:** CI can never grant Owner, Editor or IAM admin roles, even with an approved plan.
+  - **The state backend stays out of reach by resource, not by role name** (amended 2026-11-28, from L5.2):
+    - the root grants `roles/cloudkms.cryptoKeyEncrypterDecrypter` to GKE's service agent on the GKE secrets key, so
+      that role is on the allowed list;
+    - every applier role that can act on Cloud KMS or Cloud Storage at project level carries a resource-name
+      condition admitting only the root's own resources (for KMS, the location and the GKE secrets key ring);
+    - so the applier can never destroy, disable or re-permission the state key or bucket. Its only state access is
+      its two state grants.
+  - **Custom roles and audit settings:** `modifiedGrantsByRole` doesn't limit custom-role definitions or a project's
+    audit-log configuration. Changes to either are privileged (5.4): they need `allow_privileged_iam` and the
+    approval.
   - **Where Google can't enforce it:** some resource types don't honour the condition on their IAM endpoints. The
     builder lists those, with the source. For them, the privileged-IAM and identity-change checks (5.4), the approval
     gate and the audit logs remain the control. The runbook says so plainly.
