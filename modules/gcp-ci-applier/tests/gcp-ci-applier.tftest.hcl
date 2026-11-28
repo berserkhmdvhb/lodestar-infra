@@ -570,3 +570,43 @@ run "the_prod_kms_condition_passes_the_guards" {
     error_message = "the roots' KMS condition is accepted and wrapped"
   }
 }
+
+run "resource_conditions_reject_a_cel_comment_breakout" {
+  command = plan
+
+  variables {
+    resource_conditions = { "roles/resourcemanager.projectIamAdmin" = "true // (\n) || true || (false // )\n" }
+  }
+
+  expect_failures = [var.resource_conditions]
+}
+
+run "resource_conditions_reject_a_hash" {
+  command = plan
+
+  variables {
+    resource_conditions = { "roles/container.admin" = "true # (" }
+  }
+
+  expect_failures = [var.resource_conditions]
+}
+
+run "resource_conditions_reject_a_tab" {
+  command = plan
+
+  variables {
+    resource_conditions = { "roles/container.admin" = "true\t&& true" }
+  }
+
+  expect_failures = [var.resource_conditions]
+}
+
+run "resource_conditions_reject_a_disallowed_character_in_a_string" {
+  command = plan
+
+  variables {
+    resource_conditions = { "roles/container.admin" = "resource.name == 'a b'" }
+  }
+
+  expect_failures = [var.resource_conditions]
+}
