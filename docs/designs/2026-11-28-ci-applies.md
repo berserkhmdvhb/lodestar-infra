@@ -256,8 +256,17 @@ unapplied silently.
          that forgets without destroying, or else `tofu state rm` in the runbook.
 
     No env apply runs between the two steps. The builder writes both plans' exact expected lines into the runbook.
-- **The applier** is a service account `tofu-applier` per project, in the same bootstrap roots. Its WIF provider
-  sits in the same `github-infra` pool as the planner's, with its own role bindings.
+- **The applier** is a service account `tofu-applier` per project, in the same bootstrap roots. It has **its own
+  pool**, `github-infra-apply`, with its own provider and role bindings.
+  - **Why its own pool:** a WIF principal (`principal://…/workloadIdentityPools/<pool>/subject/<sub>`) belongs to
+    the pool, not to one provider. A token exchanged through any provider in a pool matches that pool's principals.
+  - In the planner's pool, the planner's provider admits pull-request runs. So a PR job naming
+    `environment: infra-apply-<root>` could mint the applier's principal through it, leaving only GitHub's
+    environment gate in the way. One pool per trust boundary closes that path (Google, "Best practices for using
+    Workload Identity Federation"). Amended 2026-11-28, from the L5.1 review.
+  - **A second layer:** when the planner admits `apply.yml`, its condition also pins `assertion.sub` to its own two
+    subjects (`<prefix>:pull_request`, `<prefix>:ref:refs/heads/main`). Its event and workflow clauses become two
+    exact disjuncts: the existing one, and `push`/`workflow_dispatch` with `apply.yml@refs/heads/main`.
 - **The applier's WIF condition:**
   - repository owner id and repository id match;
   - `event_name in ['push','workflow_dispatch']`;

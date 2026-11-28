@@ -548,7 +548,8 @@ with mock providers.
 **Interfaces, produced:**
 - **`gcp-ci-applier` inputs:**
   - `project_id`, `project_number`, `github_repository`, `github_owner_id`, `github_repo_id`, `sub_claim_prefix`;
-  - `pool_id` (the planner's pool, default `github-infra`);
+  - `pool_id`: the applier's **own** pool, which the module creates, default `github-infra-apply`. It's never the
+    planner's pool (design §5.7, amended after review).
   - `root` (`apps`|`prod`; the environment is `infra-apply-<root>`);
   - `project_roles` (list), `iam_admin_roles` (list: the roles that get the condition), `grantable_roles` (list:
     the condition's allowed list);
@@ -557,8 +558,10 @@ with mock providers.
   - `provider_id` (default `lodestar-infra-apply-<root>`).
 - **`gcp-ci-applier` outputs:** `applier_workload_identity_provider`, `applier_service_account`,
   `applier_attribute_condition`.
-- **`gcp-ci-planner`:** a new bool input `admits_apply` (default `false`). When true, the condition also admits event
-  `push`, and `job_workflow_ref` `…/apply.yml@refs/heads/main` only. New output: `pool_id`.
+- **`gcp-ci-planner`:** a new bool input `admits_apply` (default `false`). When true, the condition becomes
+  `ids && sub in [<prefix>:pull_request, <prefix>:ref:refs/heads/main] && (<today's event and workflow clause> ||
+  (event in ['push','workflow_dispatch'] && job_workflow_ref == …/apply.yml@refs/heads/main))`. When false, it's
+  today's condition byte for byte. No new output.
 
 - [ ] **Tests first** (mock providers, `command = plan`), in `gcp-ci-applier.tftest.hcl`:
   - **The exact condition:** owner and repo id; `event_name in ['push', 'workflow_dispatch']`; `job_workflow_ref` exactly
@@ -629,7 +632,7 @@ with mock providers.
   - **Verify on OpenTofu 1.13.9** that a `removed` block forgets without destroying. If it can't, use no `removed`
     block, and L5.8's runbook gives `tofu state rm` instead. Record which in the commit body.
 - [ ] **The applier:** `module "applier"` with `count = var.enable_applier ? 1 : 0`, its roles from
-  `roles/<root>.json`, and its `pool_id` from the planner module's output.
+  `roles/<root>.json`, and its own pool (the module's default `github-infra-apply`).
 - [ ] **Tests** (tests first, mock providers):
   - With both flags `false`, the bootstrap plan has the planner's resource instances, no applier and today's planner
     condition.
