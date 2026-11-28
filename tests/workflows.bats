@@ -412,8 +412,8 @@ run_block() { step "$1" "$2" | awk '/^        run: \|$/ {on=1; next} on' | sed '
     [ "$(tail -n1 <<<"$first")" = "      - name: Check that no later commit on main supersedes this apply" ]
     grep -A3 -F 'uses: actions/checkout@' <<<"$b" | grep -qx '          fetch-depth: 0'
     sc="$(step "$b" "Check that no later commit on main supersedes this apply")"
-    grep -qx '          git fetch --no-tags --quiet origin main' <<<"$sc"
-    grep -qx "          scripts/ci-superseded.sh ${r} \"\${SHA}\" FETCH_HEAD" <<<"$sc"
+    run ! grep -qE 'git fetch|extraheader' <<<"$b"
+    grep -qx "          scripts/ci-superseded.sh ${r} \"\${SHA}\" origin/main" <<<"$sc"
     for n in "Check that the applier is configured" "Download the encrypted plan" "Install OpenTofu (the pinned release only)" \
       "Init, apply and verify (summary only)"; do
       grep -qx "        if: steps.superseded.outputs.superseded == 'false'" <<<"$(step "$b" "$n")"
@@ -421,4 +421,33 @@ run_block() { step "$1" "$2" | awk '/^        run: \|$/ {on=1; next} on' | sed '
     grep -A1 -F 'uses: google-github-actions/auth@' <<<"$b" | grep -qx "        if: steps.superseded.outputs.superseded == 'false'"
   done
   grep -qx '      - ".github/workflows/plan.yml"' <<<"$(awk '/^on:/ {on=1; next} /^[a-z]/ {on=0} on' "$ROOT/.github/workflows/$A")"
+}
+
+@test "apply.yml: every path the superseded filter counts for a root starts its own run (on.push.paths)" {
+  on="$(awk '/^on:/ {on=1; next} /^[a-z]/ {on=0} on' "$ROOT/.github/workflows/$A")"
+  mapfile -t globs < <(sed -n '/^    paths:/,/^  [a-z]/p' <<<"$on" | sed -nE 's/^      - "(.*)"$/\1/p')
+  [ "${#globs[@]}" -ge 5 ]
+  mapfile -t files < <(cd "$ROOT" && git ls-files; printf '%s\n' envs/apps/new/deep.tf envs/prod/x.tf bootstrap/prod/x.tf \
+    modules/new/x.tf scripts/ci-plan.sh scripts/ci-changed.sh scripts/lib-redact.sh scripts/ci-plan-policy.sh \
+    scripts/ci-plan-encrypted.sh .github/workflows/plan.yml .github/workflows/apply.yml)
+  uncovered=()
+  for f in "${files[@]}"; do
+    counted=0
+    for r in apps prod; do
+      : > "$BATS_TEST_TMPDIR/o"
+      if [[ "$f" != bootstrap/* ]]; then
+        printf '%s\n' "$f" | GITHUB_OUTPUT="$BATS_TEST_TMPDIR/o" GITHUB_EVENT_NAME=push "$ROOT/scripts/ci-changed.sh" "$r"
+      fi
+      if grep -qx 'run=true' "$BATS_TEST_TMPDIR/o"; then counted=1; fi
+    done
+    [ "$counted" -eq 1 ] || continue
+    hit=0
+    for g in "${globs[@]}"; do
+      # GitHub's ** matches any depth; a single * does not cross a /
+      re="$(sed -e 's/[.]/\\./g' -e 's/[*][*]/@@/g' -e 's/[*]/[^\/]*/g' -e 's/@@/.*/g' <<<"$g")"
+      if [[ "$f" =~ ^${re}$ ]]; then hit=1; break; fi
+    done
+    [ "$hit" -eq 1 ] || uncovered+=("$f")
+  done
+  if [ "${#uncovered[@]}" -gt 0 ]; then printf 'not in on.push.paths: %s\n' "${uncovered[@]}"; false; fi
 }

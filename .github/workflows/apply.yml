@@ -16,7 +16,8 @@ name: Apply
 #
 # Superseded, per root (design 5.6, amended): there are no concurrency groups, since GitHub cancels a pending job by
 # queue time, not by commit, and a push plans only the roots its own commit touched, so a group could drop a change.
-# Instead each apply job, after approval and before download, runs scripts/ci-superseded.sh: if a commit on main
+# Instead each apply job, after approval and before download, checks out with fetch-depth: 0 (all branches, with the
+# job token, not persisted) and runs scripts/ci-superseded.sh against origin/main: if a commit on main
 # after this run's commit would plan the same root (the plan filter's own rules), it skips with "superseded by <short
 # sha>; that run applies it", because that run's plan of the root contains this one. A commit that is no longer on
 # main fails closed. Safety doesn't depend on ordering: the state lock (-lock-timeout=5m) serialises applies, and
@@ -549,8 +550,7 @@ jobs:
         env:
           SHA: ${{ github.sha }}
         run: |
-          git fetch --no-tags --quiet origin main
-          scripts/ci-superseded.sh apps "${SHA}" FETCH_HEAD
+          scripts/ci-superseded.sh apps "${SHA}" origin/main
 
       - name: Check that the applier is configured
         if: steps.superseded.outputs.superseded == 'false'
@@ -808,8 +808,7 @@ jobs:
         env:
           SHA: ${{ github.sha }}
         run: |
-          git fetch --no-tags --quiet origin main
-          scripts/ci-superseded.sh prod "${SHA}" FETCH_HEAD
+          scripts/ci-superseded.sh prod "${SHA}" origin/main
 
       - name: Check that the applier is configured
         if: steps.superseded.outputs.superseded == 'false'
