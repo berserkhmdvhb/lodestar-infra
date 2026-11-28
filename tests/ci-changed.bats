@@ -37,8 +37,9 @@ files() { local r="$1"; shift; printf '%s\n' "$@" | "$SCRIPT" "$r"; }
   [ "$(grep -cx 'run=true' "$GITHUB_OUTPUT")" -eq 2 ]
 }
 
-@test "the plan script and the plan workflow trigger both" {
-  for f in scripts/ci-plan.sh scripts/ci-changed.sh .github/workflows/plan.yml; do
+@test "the plan scripts and the plan workflow trigger both" {
+  for f in scripts/ci-plan.sh scripts/ci-changed.sh scripts/lib-redact.sh scripts/ci-plan-policy.sh \
+    scripts/ci-plan-encrypted.sh .github/workflows/plan.yml; do
     : > "$GITHUB_OUTPUT"; files apps "$f"; grep -qx 'run=true' "$GITHUB_OUTPUT"
     : > "$GITHUB_OUTPUT"; files prod "$f"; grep -qx 'run=true' "$GITHUB_OUTPUT"
   done

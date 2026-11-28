@@ -105,3 +105,209 @@ refs() { grep -oE '(secrets|vars)\.[A-Za-z0-9_]+' <<<"$1" | sort -u; }
     grep -q 'TF_PROD_NODE_LOCATIONS; do' <<<"$b"
   done
 }
+
+# apply.yml (design 5): plan as the planner, the owner approves through infra-apply-<root>, apply as the applier.
+A="apply.yml"
+
+# usage: ids <workflow-file>: every job id
+ids() { awk '/^jobs:/ {on=1; next} on && /^  [A-Za-z0-9_-]+:$/ {sub(/^  /, ""); sub(/:$/, ""); print}' "$ROOT/.github/workflows/$1"; }
+
+# usage: job_if <block>: the job-level `if:` line
+job_if() { grep -m1 -E '^    if: ' <<<"$1"; }
+
+# usage: step <block> <name>: the step named <name> (up to the next step)
+step() { awk -v n="      - name: $2" '$0 == n {on=1; print; next} /^      - / {on=0} on' <<<"$1"; }
+
+# usage: tfvars <block>: the unique TF_VAR_* env lines
+tfvars() { grep -E '^ +TF_VAR_[a-z_]+: ' <<<"$1" | sed 's/^ *//' | sort -u; }
+
+@test "apply.yml: push to main on the root paths and a dispatch with the 5 inputs; never pull_request" {
+  f="$ROOT/.github/workflows/$A"
+  on="$(awk '/^on:/ {on=1; next} /^[a-z]/ {on=0} on' "$f")"
+  [ "$(grep -E '^  [a-z_]+:' <<<"$on" | tr -d ' \n')" = "push:workflow_dispatch:" ]
+  run ! grep -qE 'pull_request|github\.event\.pull_request|github\.head_ref' <<<"$(grep -v '^#' "$f")"
+  grep -qx '  push:' <<<"$on"
+  grep -qx '    branches: \[main\]' <<<"$on"
+  for p in 'envs/apps/\*\*' 'envs/prod/\*\*' 'bootstrap/\*\*' 'modules/\*\*' 'scripts/ci-\*\.sh' 'scripts/lib-redact\.sh'; do
+    grep -qE "^      - \"${p}\"$" <<<"$on"
+  done
+  [ "$(grep -cE '^      [a-z_]+:$' <<<"$(sed -n '/^    inputs:/,$p' <<<"$on")")" -eq 5 ]
+  for i in root mode allow_destroy allow_privileged_iam allow_identity_change; do grep -qx "      ${i}:" <<<"$on"; done
+  grep -A6 -x '      mode:' <<<"$on" | grep -qx '        default: plan'
+  for i in allow_destroy allow_privileged_iam allow_identity_change; do
+    grep -A4 -x "      ${i}:" <<<"$on" | grep -qx '        default: false'
+  done
+}
+
+@test "apply.yml: the apply jobs are the only ones with an environment and actions: write" {
+  [ "$(ids "$A" | tr '\n' ' ')" = "disabled bootstrap-reminder plan-apps plan-prod apply-apps apply-prod " ]
+  for j in $(ids "$A"); do
+    b="$(job "$A" "$j")"
+    case "$j" in
+      apply-apps | apply-prod)
+        grep -qx "    environment: infra-apply-${j#apply-}" <<<"$b"
+        grep -qx '      actions: write' <<<"$b" ;;
+      *)
+        run ! grep -qE '^ +environment:|actions: write' <<<"$b" ;;
+    esac
+  done
+  [ "$(grep -c 'environment:' "$ROOT/.github/workflows/$A")" -eq 2 ]
+  grep -qx 'permissions: {}' "$ROOT/.github/workflows/$A"
+}
+
+@test "apply.yml: pull-requests: write and issues: write only on the jobs that comment and open issues" {
+  for j in $(ids "$A"); do
+    b="$(job "$A" "$j")"
+    if grep -q 'gh pr comment' <<<"$b"; then grep -qx '      pull-requests: write' <<<"$b"
+    else run ! grep -q 'pull-requests:' <<<"$b"; fi
+    if grep -q 'gh issue' <<<"$b"; then grep -qx '      issues: write' <<<"$b"
+    else run ! grep -q 'issues:' <<<"$b"; fi
+  done
+  for j in disabled bootstrap-reminder; do run ! grep -qE 'id-token|write' <<<"$(job "$A" "$j")"; done
+}
+
+@test "apply.yml: APPLY_ENABLED unset runs only the notice job, plan runs no apply job" {
+  [ "$(job_if "$(job "$A" disabled)")" = "    if: vars.APPLY_ENABLED != 'true' && vars.APPLY_ENABLED != 'plan'" ]
+  grep -q 'echo "::notice::' <<<"$(job "$A" disabled)"
+  [ "$(grep -c '^      - ' <<<"$(job "$A" disabled)")" -eq 1 ]
+  for j in bootstrap-reminder plan-apps plan-prod; do
+    grep -qF "(vars.APPLY_ENABLED == 'true' || vars.APPLY_ENABLED == 'plan')" <<<"$(job_if "$(job "$A" "$j")")"
+  done
+  for j in apply-apps apply-prod; do
+    grep -qF "vars.APPLY_ENABLED == 'true'" <<<"$(job_if "$(job "$A" "$j")")"
+    run ! grep -qF "'plan'" <<<"$(job_if "$(job "$A" "$j")")"
+  done
+}
+
+@test "apply.yml: no upload with mode=plan, APPLY_ENABLED other than true, or no changes" {
+  for r in apps prod; do
+    s="$(step "$(job "$A" "plan-${r}")" "Upload the encrypted plan")"
+    grep -q 'uses: actions/upload-artifact@' <<<"$s"
+    i="$(grep -E '^        if: ' <<<"$s")"
+    grep -qF "steps.plan.outputs.exitcode == '2'" <<<"$i"
+    grep -qF "vars.APPLY_ENABLED == 'true'" <<<"$i"
+    grep -qF "(github.event_name == 'push' || inputs.mode == 'apply')" <<<"$i"
+    run ! grep -qE 'always\(\)|\|\| *true' <<<"$i"
+    grep -qx "          name: tfplan-${r}-\${{ github.run_id }}" <<<"$s"
+    grep -qx '          retention-days: 2' <<<"$s"
+    [ "$(grep -c 'upload-artifact' <<<"$(job "$A" "plan-${r}")")" -eq 1 ]
+  done
+  [ "$(grep -c 'upload-artifact' "$ROOT/.github/workflows/$A")" -eq 2 ]
+}
+
+@test "apply.yml: the allow_* inputs are read only on a dispatch" {
+  f="$ROOT/.github/workflows/$A"
+  [ "$(grep -c 'inputs\.allow_' "$f")" -eq 6 ]
+  run ! grep -vE "^          ALLOW_[A-Z_]+: \\$\{\{ github.event_name == 'workflow_dispatch' && inputs\.allow_[a-z_]+ \|\| false \}\}$" <<<"$(grep 'inputs\.allow_' "$f")"
+  for r in apps prod; do
+    s="$(step "$(job "$A" "plan-${r}")" "Policy checks (summary only)")"
+    for v in destroy privileged_iam identity_change; do grep -q "inputs.allow_${v} " <<<"$s"; done
+  done
+}
+
+@test "apply.yml: the apply jobs never cancel a running apply, and apply-prod waits for apps" {
+  for r in apps prod; do
+    b="$(job "$A" "apply-${r}")"
+    grep -qx "      group: apply-${r}" <<<"$b"
+    grep -qx '      cancel-in-progress: false' <<<"$b"
+  done
+  run ! grep -q 'cancel-in-progress: true' "$ROOT/.github/workflows/$A"
+  grep -q 'newest wins' "$ROOT/.github/workflows/$A"
+  b="$(job "$A" apply-prod)"
+  grep -qx '    needs: \[plan-apps, plan-prod, apply-apps\]' <<<"$b"
+  i="$(job_if "$b")"
+  grep -qF '!cancelled()' <<<"$i"
+  grep -qF "(needs.apply-apps.result == 'success' || needs.apply-apps.result == 'skipped')" <<<"$i"
+  grep -qF "(needs.plan-apps.result == 'success' || needs.plan-apps.result == 'skipped')" <<<"$i"
+  grep -qF "needs.plan-prod.outputs.uploaded == 'true'" <<<"$i"
+  run ! grep -qE 'always\(\)|failure' <<<"$i"
+  b="$(job "$A" apply-apps)"
+  grep -qx '    needs: plan-apps' <<<"$b"
+  grep -qF "needs.plan-apps.outputs.uploaded == 'true'" <<<"$(job_if "$b")"
+}
+
+@test "apply.yml: timeouts are 15 minutes to plan and 90 to apply" {
+  for r in apps prod; do
+    grep -qx '    timeout-minutes: 15' <<<"$(job "$A" "plan-${r}")"
+    grep -qx '    timeout-minutes: 90' <<<"$(job "$A" "apply-${r}")"
+  done
+}
+
+@test "the TF_VAR_* env of each root is identical in plan.yml, drift.yml and every apply.yml step" {
+  for spec in apps:plan:drift prod:plan-prod:drift-prod; do
+    IFS=: read -r r p d <<<"$spec"
+    want="$(tfvars "$(job plan.yml "$p")")"
+    [ "$(wc -l <<<"$want")" -ge 12 ]
+    [ "$(tfvars "$(job drift.yml "$d")")" = "$want" ]
+    for j in "plan-${r}" "apply-${r}"; do
+      b="$(job "$A" "$j")"
+      [ "$(tfvars "$b")" = "$want" ]
+      n="$(grep -c '^      - ' <<<"$b")"
+      for k in $(seq 1 "$n"); do
+        s="$(awk -v k="$k" '/^      - / {i++} i == k' <<<"$b")"
+        if grep -qE 'TF_VAR_|scripts/ci-(plan|plan-policy|apply)\.sh' <<<"$s"; then
+          [ "$(tfvars "$s")" = "$want" ]
+          grep -qE '^          REDACT_WIF_PROVIDER: ' <<<"$s"
+          grep -qE '^          REDACT_SA: ' <<<"$s"
+          if [ "$r" = prod ]; then grep -qx '          CI_MASK_JSON: TF_VAR_services' <<<"$s"; fi
+        fi
+      done
+    done
+  done
+}
+
+@test "apply.yml: plan jobs use the planner, apply jobs check then use the applier's environment secrets" {
+  for r in apps prod; do
+    p="$(job "$A" "plan-${r}")"
+    run ! grep -q 'APPLY_' <<<"$(grep -v 'APPLY_ENABLED' <<<"$p")"
+    b="$(job "$A" "apply-${r}")"
+    grep -q 'workload_identity_provider: ${{ secrets.APPLY_WIF_PROVIDER }}' <<<"$b"
+    grep -q 'service_account: ${{ secrets.APPLY_SA }}' <<<"$b"
+    c="$(step "$b" "Check that the applier is configured")"
+    grep -qx '          APPLY_WIF_PROVIDER: ${{ secrets.APPLY_WIF_PROVIDER }}' <<<"$c"
+    grep -qx '          APPLY_SA: ${{ secrets.APPLY_SA }}' <<<"$c"
+    grep -qE '^          for name in APPLY_WIF_PROVIDER APPLY_SA ' <<<"$c"
+    grep -q 'echo "::error::not configured:${missing}' <<<"$c"
+    grep -q 'exit 1' <<<"$c"
+    cfg="$(grep -n 'name: Check that the applier is configured' <<<"$b" | cut -d: -f1)"
+    auth="$(grep -n 'uses: google-github-actions/auth@' <<<"$b" | cut -d: -f1)"
+    [ "$cfg" -lt "$auth" ]
+  done
+  grep -q 'workload_identity_provider: ${{ secrets.GCP_CI_WIF_PROVIDER }}' <<<"$(job "$A" plan-apps)"
+  grep -q 'workload_identity_provider: ${{ secrets.TF_PROD_CI_WIF_PROVIDER }}' <<<"$(job "$A" plan-prod)"
+}
+
+@test "apply.yml: the apply verifies the plan's digest, deletes the artifact, and reports in the issue" {
+  for r in apps prod; do
+    b="$(job "$A" "apply-${r}")"
+    grep -qx "          name: tfplan-${r}-\${{ github.run_id }}" <<<"$(step "$b" "Download the encrypted plan")"
+    grep -qx "          PLAN_SHA256: \${{ needs.plan-${r}.outputs.sha256 }}" <<<"$b"
+    grep -q 'scripts/ci-apply.sh "${RUNNER_TEMP}/artifact/'"${r}"'.tfplan" "${PLAN_SHA256}"' <<<"$b"
+    grep -q 'init -no-color -input=false' <<<"$b"
+    d="$(step "$b" "Delete the artifact")"
+    grep -qx "        if: steps.apply.outcome == 'success'" <<<"$d"
+    grep -q 'gh api -X DELETE' <<<"$d"
+    grep -qx "          TITLE: Apply failed in envs/${r}" <<<"$b"
+    grep -q -- '--author app/github-actions' <<<"$b"
+    grep -q "sha256=" <<<"$(job "$A" "plan-${r}")"
+    grep -q 'commits/${SHA}/pulls' <<<"$b"
+    grep -q 'commits/${SHA}/pulls' <<<"$(job "$A" "plan-${r}")"
+  done
+}
+
+@test "apply.yml: the bootstrap reminder only writes a notice and a summary" {
+  b="$(job "$A" bootstrap-reminder)"
+  grep -qF "github.event_name == 'push'" <<<"$(job_if "$b")"
+  grep -q "grep -q '^bootstrap/'" <<<"$b"
+  grep -q '::notice::bootstrap changed: apply by hand (docs/operations/ci-applies.md)' <<<"$b"
+  grep -q 'GITHUB_STEP_SUMMARY' <<<"$b"
+  run ! grep -qE 'auth@|tofu|gh ' <<<"$b"
+}
+
+@test "apply.yml: every action is pinned by commit SHA, and checkout keeps no credentials" {
+  f="$ROOT/.github/workflows/$A"
+  bad="$(grep -E '^ +(- )?uses: ' "$f" | grep -vE 'uses: [a-z0-9-]+/[a-z0-9-]+@[0-9a-f]{40} # v[0-9.]+$' || true)"
+  [ -z "$bad" ]
+  [ "$(grep -cE '^ +(- )?uses: ' "$f")" -ge 10 ]
+  [ "$(grep -c 'uses: actions/checkout@' "$f")" -eq "$(grep -c 'persist-credentials: false' "$f")" ]
+}

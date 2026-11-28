@@ -16,6 +16,9 @@ on:
       - "modules/**"
       - "scripts/ci-plan.sh"
       - "scripts/ci-changed.sh"
+      - "scripts/lib-redact.sh"
+      - "scripts/ci-plan-policy.sh"
+      - "scripts/ci-plan-encrypted.sh"
       - ".github/workflows/plan.yml"
   workflow_dispatch:
 
