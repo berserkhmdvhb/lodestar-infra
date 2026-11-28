@@ -655,16 +655,16 @@ with mock providers.
 - **Open issue for the owner:** a detection control for the CI identities' IAM, e.g. a scheduled read-only check of
   `bootstrap/`'s state.
 
-- [ ] **Derive** each root's resource types from its module tree (`envs/<root>/*.tf` and every module it calls,
+- [x] **Derive** each root's resource types from its module tree (`envs/<root>/*.tf` and every module it calls,
   excluding `modules/gcp-ci-planner`), and map each to the narrowest predefined role.
   - `grantable_roles` is exactly the set of roles granted under that tree.
   - Record every role's reason in the doc. No `roles/owner`, `roles/editor` or `*Admin` role outside
     `iam_admin_roles` without a reason.
-- [ ] **Extend `gcp-ci-applier`** with `resource_conditions`, tests first:
+- [x] **Extend `gcp-ci-applier`** with `resource_conditions`, tests first:
   - an exact expression for a project role;
   - an exact expression for an IAM-admin role (both clauses);
   - an unknown key rejected.
-- [ ] **`tests/applier-roles.bats`** (tests first):
+- [x] **`tests/applier-roles.bats`** (tests first):
   - each JSON parses and has the five keys;
   - `grantable_roles` equals the roles found under that root's module tree: `roles/…` literals in `role =` lines,
     role lists and variable defaults, plus an explicit, commented map from each non-literal role reference (e.g.
@@ -677,7 +677,9 @@ with mock providers.
     `resource_conditions` entry, and that entry never names the state key ring or bucket variables;
   - with the test fixtures, no placeholder is left unsubstituted after the bootstrap's `replace()` chain. That
     check lives in L5.3's bootstrap test; here, assert that only known placeholders appear.
-- [ ] **Commit:** `feat(ci-identity): the applier's roles per root, resource-scoped, derived and tested`.
+- [x] **Commit:** `feat(ci-identity): the applier's roles per root, resource-scoped, derived and tested`.
+
+**Executed (2026-11-28):** af728ad..b0fda07. Three builder stops, each ruled (above): KMS reached by resource, not role name; one allowed list per IAM-admin binding; the conditioned project-level `secretAccessor` allowed. The review verified every Google-doc claim. 2 fix rounds: the sync test keys on resource type (9 mutations caught), and resource conditions pass an allowlist (a CEL `//` comment breakout closed). Module tests 49, bats 10, `make check` green. Open for the owner: a detection control for the CI identities' IAM; per-secret grants.
 
 ### Task L5.3: The bootstrap roots hold every CI identity
 **Files:**
