@@ -259,7 +259,8 @@ Then rerun the failed workflow runs (the run IDs are on the run pages):
 ✏️ (starts the workflow again)
 
 ```bash
-gh run rerun <run-id> --repo "${GH_REPO}"
+RUN_ID="paste-the-run-id-here"
+gh run rerun "${RUN_ID}" --repo "${GH_REPO}"
 ```
 
 Expect: green after the propagation wait (6.6).

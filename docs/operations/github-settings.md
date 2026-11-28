@@ -112,8 +112,9 @@ generated any time).
 
 ```bash
 ls ~/Downloads/*.pem
-gh secret set RELEASE_APP_PRIVATE_KEY --env release --repo "${GH_REPO}" < ~/Downloads/<the-file>.private-key.pem \
-  && rm -f ~/Downloads/<the-file>.private-key.pem
+KEY_FILE="${HOME}/Downloads/paste-the-file-name.private-key.pem"
+gh secret set RELEASE_APP_PRIVATE_KEY --env release --repo "${GH_REPO}" < "${KEY_FILE}" \
+  && rm -f "${KEY_FILE}"
 gh secret list --env release --repo "${GH_REPO}"
 ```
 
@@ -151,7 +152,8 @@ sleep 5; gh run list --repo "${GH_REPO}" --workflow deploy-ops.yml --limit 2
 
 ```bash
 gh run watch --repo "${GH_REPO}" "$(gh run list --repo "${GH_REPO}" --workflow deploy-ops.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
-gh run view <run-id> --repo "${GH_REPO}"
+RUN_ID="paste-a-run-id-here"
+gh run view "${RUN_ID}" --repo "${GH_REPO}"
 ```
 
 Expect: green runs whose log shows a server version and a short `can-i --list` for the namespace (the
@@ -234,7 +236,8 @@ the push is plain):
 ✏️
 
 ```bash
-git push origin <commit>:refs/heads/main
+COMMIT="paste-the-commit-sha-here"
+git push origin "${COMMIT}:refs/heads/main"
 ```
 
 Why the explicit refspec: it pushes exactly that commit, fast-forward only, with no force. Do this **before**

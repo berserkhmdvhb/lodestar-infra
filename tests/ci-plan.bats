@@ -54,6 +54,9 @@ if [[ "$args" == *" show "* ]]; then
   if [[ -n "${TOFU_ADDR:-}" ]]; then
     printf '{"resource_changes":[{"address":"module.x.this[\\"%s:pull_request\\"]","change":{"actions":["create"]}},{"address":"module.x.that[\\"%s\\"]","change":{"actions":["update"]}}]}\n' "${TF_VAR_project_id}" "${REDACT_LEAF_1}"; exit 0
   fi
+  if [[ -n "${TOFU_FORGET:-}" ]]; then
+    printf '{"resource_changes":[{"address":"module.ci_planner.google_service_account_iam_member.wif[\\"%s:pull_request\\"]","change":{"actions":["forget"]}}]}\n' "${TOFU_FORGET}"; exit 0
+  fi
   if [[ -n "${TOFU_INJECT:-}" ]]; then
     jq -n '{resource_changes: [{address: "module.x.this[\"##[warning]x ::stop-commands::x `<!-- ``` \n y&>\"]",
       change: {actions: ["create"]}}]}'; exit 0
@@ -274,4 +277,31 @@ JSON
   grep -qF 'must be absolute paths' <<<"$output"
   CI_PLAN_JSON=rel.json run "$SCRIPT" "$D/summary.md"
   [ "$status" -eq 1 ]
+}
+
+@test "a state address holding the infra repo's subject prefix is redacted by REDACT_CI_SUB_CLAIM_PREFIX" {
+  prefix="repo:acme-SENTINEL@424242/infra-SENTINEL@777777"
+  export TOFU_FORGET="${prefix}" REDACT_CI_SUB_CLAIM_PREFIX="${prefix}" REDACT_CI_GITHUB_REPO_ID="777777"
+  run "$SCRIPT" "$D/summary.md"
+  [ "$status" -eq 0 ]
+  grep -qxF -- '- module.ci_planner.google_service_account_iam_member.wif["***:pull_request"]: forget' "$D/summary.md"
+  run ! grep -qF -- "${prefix}" "$D/summary.md"
+  run ! grep -q 'SENTINEL\|777777' "$D/summary.md"
+}
+
+@test "an empty REDACT_CI_* value is ignored: the summary is unchanged" {
+  run "$SCRIPT" "$D/summary.md"
+  [ "$status" -eq 0 ]
+  cp "$D/summary.md" "$D/want.md"
+  export REDACT_CI_SUB_CLAIM_PREFIX="" REDACT_CI_GITHUB_REPO_ID="" REDACT_CI_GITHUB_REPOSITORY=""
+  run "$SCRIPT" "$D/summary.md"
+  [ "$status" -eq 0 ]
+  cmp "$D/want.md" "$D/summary.md"
+  run ! grep -qF '***' "$D/summary.md"
+}
+
+@test "redact() ignores an empty REDACT_* value" {
+  . "$ROOT/scripts/lib-redact.sh"
+  [ "$(printf 'repo:x@1/y@2 line\n' | REDACT_CI_GITHUB_REPO_ID="" redact)" = 'repo:x@1/y@2 line' ]
+  [ "$(printf 'repo:x@1/y@2 line\n' | REDACT_CI_GITHUB_REPO_ID="2" redact)" = 'repo:x@1/y@*** line' ]
 }

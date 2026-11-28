@@ -256,10 +256,32 @@ tfvars() { grep -E '^ +TF_VAR_[a-z_]+: ' <<<"$1" | sed 's/^ *//' | sort -u; }
 @test "no workflow passes TF_VAR_ci_* (the CI identities live in bootstrap), and no env root declares a ci_* variable" {
   run ! grep -n 'TF_VAR_ci_' "$ROOT"/.github/workflows/*.yml
   run ! grep -nE '^variable "ci_' "$ROOT"/envs/apps/*.tf "$ROOT"/envs/prod/*.tf
-  run ! grep -nE 'TF_CI_GITHUB_|TF_CI_SUB_CLAIM_PREFIX|TF_PROD_CI_GITHUB_|TF_PROD_CI_SUB_CLAIM_PREFIX' "$ROOT"/.github/workflows/*.yml
+  run ! grep -nE 'TF_PROD_CI_GITHUB_|TF_PROD_CI_SUB_CLAIM_PREFIX' "$ROOT"/.github/workflows/*.yml
+  out="$(grep -hE 'TF_CI_GITHUB_|TF_CI_SUB_CLAIM_PREFIX' "$ROOT"/.github/workflows/*.yml \
+    | grep -vxE '          REDACT_CI_(SUB_CLAIM_PREFIX|GITHUB_REPO_ID|GITHUB_REPOSITORY): \$\{\{ secrets\.TF_CI_(SUB_CLAIM_PREFIX|GITHUB_REPO_ID|GITHUB_REPOSITORY) \}\}' || true)"
+  [ -z "$out" ] || { echo "unexpected: $out"; return 1; }
   for f in plan.yml drift.yml; do
     grep -q 'secrets.GCP_CI_WIF_PROVIDER' "$ROOT/.github/workflows/$f"
     grep -q 'secrets.TF_PROD_CI_SA' "$ROOT/.github/workflows/$f"
+  done
+}
+
+@test "every apps step that runs a CI script masks the infra repo's prefix, id and name (REDACT_CI_*), outside the gates" {
+  for spec in plan.yml:plan drift.yml:drift apply.yml:plan-apps apply.yml:apply-apps; do
+    b="$(job "${spec%%:*}" "${spec##*:}")"
+    run ! grep -qE 'TF_CI_' <<<"$(sed -n '/for name in/,/; do/p' <<<"$b")"
+    n="$(grep -c '^      - ' <<<"$b")"
+    hit=0
+    for k in $(seq 1 "$n"); do
+      st="$(awk -v k="$k" '/^      - / {i++} i == k' <<<"$b")"
+      if grep -qE 'scripts/ci-(plan|plan-policy|apply)\.sh' <<<"$st"; then
+        hit=1
+        for v in SUB_CLAIM_PREFIX GITHUB_REPO_ID GITHUB_REPOSITORY; do
+          grep -qx "          REDACT_CI_${v}: \${{ secrets.TF_CI_${v} }}" <<<"$st" || { echo "${spec}: a step lacks REDACT_CI_${v}"; return 1; }
+        done
+      fi
+    done
+    [ "$hit" -eq 1 ]
   done
 }
 

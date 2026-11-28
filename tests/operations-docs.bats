@@ -53,7 +53,8 @@ headings() { outside "$@" | grep -E '^#{1,6} ' | sed -E 's/^#+ +//; s/^[0-9]+(\.
   grep -qF '](operations/README.md)' "$ROOT/docs/operations-runbook.md"
 }
 
-# The only intended edits to code blocks (zsh does not treat # as a comment by default, and echo is against the rules):
+# The only intended edits to code blocks (zsh does not treat # as a comment by default, echo is against the rules, and a
+# bare <placeholder> is a redirect in zsh, so four placeholders became quoted variables set on the line before):
 # the three comment lines of the 9.1 vars-file block moved to prose before it, and `echo "exit=$?"` became printf.
 # Applied to the old blocks before comparing, so any OTHER block change still fails.
 oldblocks() {
@@ -61,7 +62,11 @@ oldblocks() {
     -e 's/# Repository variables\f//' \
     -e 's/# Environment variables (the same provider, a different deployer each)\f//' \
     -e 's/# Script input, never sent as a variable: the production reviewer (you)\f//' \
-    -e 's/echo "exit=\$?"/printf '"'"'exit=%s\\n'"'"' "$?"/g'
+    -e 's/echo "exit=\$?"/printf '"'"'exit=%s\\n'"'"' "$?"/g' \
+    -e 's|gh run rerun <run-id> --repo "${GH_REPO}"|RUN_ID="paste-the-run-id-here"\fgh run rerun "${RUN_ID}" --repo "${GH_REPO}"|' \
+    -e 's|gh run view <run-id> --repo "${GH_REPO}"|RUN_ID="paste-a-run-id-here"\fgh run view "${RUN_ID}" --repo "${GH_REPO}"|' \
+    -e 's|git push origin <commit>:refs/heads/main|COMMIT="paste-the-commit-sha-here"\fgit push origin "${COMMIT}:refs/heads/main"|' \
+    -e 's|gh secret set RELEASE_APP_PRIVATE_KEY --env release --repo "${GH_REPO}" < ~/Downloads/<the-file>.private-key.pem \\\f  \&\& rm -f ~/Downloads/<the-file>.private-key.pem|KEY_FILE="${HOME}/Downloads/paste-the-file-name.private-key.pem"\fgh secret set RELEASE_APP_PRIVATE_KEY --env release --repo "${GH_REPO}" < "${KEY_FILE}" \\\f  \&\& rm -f "${KEY_FILE}"|'
 }
 
 @test "every fenced block of the old file (with the 6 documented edits) is still in the new set, verbatim, once" {
@@ -279,8 +284,57 @@ links_resolve() {
 
 @test "the secrets nothing reads are listed for deletion, and the computed prod counts are marked" {
   for f in "$NEWDIR/ci-applies.md" "$ROOT/docs/ci-identity-runbook.md"; do
-    grep -qF 'are no longer read; delete them after rollout step 2b' "$f" || { echo "no removal line in $f"; return 1; }
+    grep -qF 'delete them after rollout step 2b, once no state address holds' "$f" || { echo "no removal line in $f"; return 1; }
   done
   [ "$(grep -cF 'computed from the config, not yet observed in a real plan' "$ROOT/docs/production-runbook.md")" -ge 2 ]
   [ "$(grep -cF 'computed from the config, not yet observed in a real plan' "$NEWDIR/ci-applies.md")" -ge 2 ]
+}
+
+# usage: list_len <file> <local name>: the number of quoted items in that one-line list local
+list_len() { grep -E "^ +${2} += \[" "$1" | grep -oE '"[^"]*"' | wc -l; }
+
+# usage: imports <imports.tf>: the number of resource instances its import blocks import
+imports() {
+  local f="$1" n=0 fe
+  while IFS= read -r fe; do
+    case "$fe" in
+      *local.planner_import*) n=$((n + 1)) ;;
+      *local.planner_subjects*) n=$((n + $(list_len "$f" planner_subjects))) ;;
+      *local.planner_project_roles*) n=$((n + $(list_len "$f" planner_project_roles))) ;;
+      *) echo "unknown for_each: $fe" >&2; return 1 ;;
+    esac
+  done < <(awk '/^import \{/ {on = 1} on && /for_each/ {print; on = 0}' "$f")
+  printf '%s\n' "$n"
+}
+
+# usage: applier_adds <roles json>: the gcp-ci-applier resources for that root (single resources plus one per role)
+applier_adds() {
+  local single per
+  single="$(awk '/^resource "/ {r = 1; fe = 0; next} r && /^  for_each/ {fe = 1} r && /^}/ {if (!fe) n++; r = 0} END {print n}' "$ROOT/modules/gcp-ci-applier/main.tf")"
+  per="$(jq '(.project_roles | length) + (.iam_admin_roles | length) + (.billing_roles | length)' "$1")"
+  printf '%s\n' "$((single + per))"
+}
+
+# usage: para <file> <start> <end>: the lines from the one starting with <start> up to (not including) <end>
+para() { awk -v a="$2" -v b="$3" 'index($0, b) == 1 && on {exit} index($0, a) == 1 {on = 1} on' "$1"; }
+
+@test "the rollout counts are derived from the code: 2a imports, 2b forgets, 2c and prod adds" {
+  doc="$NEWDIR/ci-applies.md"
+  imp="$(imports "$ROOT/bootstrap/imports.tf")"
+  [ "$imp" -gt 0 ]
+  adds="$(applier_adds "$ROOT/modules/gcp-ci-applier/roles/apps.json")"
+  s2a="$(para "$doc" '**2a.' '**2b.')"
+  s2b="$(para "$doc" '**2b.' '**2c.')"
+  s2c="$(para "$doc" '**2c.' '**2d.')"
+  grep -qF "Plan: ${imp} to import, 0 to add, 1 to change, 0 to destroy." <<<"$s2a" || { echo "2a: not ${imp} to import"; return 1; }
+  grep -qF "Resources: ${imp} imported, 0 added, 1 changed, 0 destroyed." <<<"$s2a"
+  grep -qF "Plan: 0 to add, 0 to change, 0 to destroy, ${imp} to forget." <<<"$s2b" || { echo "2b: not ${imp} to forget"; return 1; }
+  grep -qF "Resources: 0 added, 0 changed, 0 destroyed, ${imp} forgotten." <<<"$s2b"
+  grep -qF "Plan: ${adds} to add, 1 to change, 0 to destroy." <<<"$s2c" || { echo "2c: not ${adds} to add"; return 1; }
+  grep -qF "Resources: ${adds} added, 1 changed, 0 destroyed." <<<"$s2c"
+  apis="$(grep -E '^  for_each = toset\(\[' "$ROOT/bootstrap/prod/main.tf" | grep -oE '"[^"]*"' | wc -l)"
+  prod="$((apis + 3 + imp + 1 + $(applier_adds "$ROOT/modules/gcp-ci-applier/roles/prod.json")))"
+  grep -qF "Plan: ${prod} to add, 0 to change, 0 to destroy." <<<"$(section "$doc" '^### Step 5: ')" || { echo "step 5: not ${prod}"; return 1; }
+  grep -qF "Plan: ${prod} to add, 0 to change, 0 to destroy." "$ROOT/docs/production-runbook.md"
+  grep -qF "Resources: ${prod} added, 0 changed, 0 destroyed." "$ROOT/docs/production-runbook.md"
 }

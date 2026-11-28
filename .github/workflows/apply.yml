@@ -213,6 +213,9 @@ jobs:
           TF_VAR_zone: ${{ vars.TF_ZONE }}
           REDACT_WIF_PROVIDER: ${{ secrets.GCP_CI_WIF_PROVIDER }}
           REDACT_SA: ${{ secrets.GCP_CI_SA }}
+          REDACT_CI_SUB_CLAIM_PREFIX: ${{ secrets.TF_CI_SUB_CLAIM_PREFIX }}
+          REDACT_CI_GITHUB_REPO_ID: ${{ secrets.TF_CI_GITHUB_REPO_ID }}
+          REDACT_CI_GITHUB_REPOSITORY: ${{ secrets.TF_CI_GITHUB_REPOSITORY }}
         run: |
           CI_PLAN_OUT="${RUNNER_TEMP}/apps.tfplan" CI_PLAN_JSON="${RUNNER_TEMP}/plan.json" \
             scripts/ci-plan.sh "${RUNNER_TEMP}/summary.md"
@@ -239,6 +242,9 @@ jobs:
           TF_VAR_zone: ${{ vars.TF_ZONE }}
           REDACT_WIF_PROVIDER: ${{ secrets.GCP_CI_WIF_PROVIDER }}
           REDACT_SA: ${{ secrets.GCP_CI_SA }}
+          REDACT_CI_SUB_CLAIM_PREFIX: ${{ secrets.TF_CI_SUB_CLAIM_PREFIX }}
+          REDACT_CI_GITHUB_REPO_ID: ${{ secrets.TF_CI_GITHUB_REPO_ID }}
+          REDACT_CI_GITHUB_REPOSITORY: ${{ secrets.TF_CI_GITHUB_REPOSITORY }}
           ALLOW_DESTROY: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_destroy || false }}
           ALLOW_PRIVILEGED_IAM: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_privileged_iam || false }}
           ALLOW_IDENTITY_CHANGE: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_identity_change || false }}
@@ -615,6 +621,9 @@ jobs:
           CI_PLAN_DIR: envs/apps
           REDACT_WIF_PROVIDER: ${{ secrets.APPLY_WIF_PROVIDER }}
           REDACT_SA: ${{ secrets.APPLY_SA }}
+          REDACT_CI_SUB_CLAIM_PREFIX: ${{ secrets.TF_CI_SUB_CLAIM_PREFIX }}
+          REDACT_CI_GITHUB_REPO_ID: ${{ secrets.TF_CI_GITHUB_REPO_ID }}
+          REDACT_CI_GITHUB_REPOSITORY: ${{ secrets.TF_CI_GITHUB_REPOSITORY }}
           PLAN_SHA256: ${{ needs.plan-apps.outputs.sha256 }}
         run: |
           # shellcheck source=/dev/null

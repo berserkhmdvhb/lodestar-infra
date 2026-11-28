@@ -43,9 +43,10 @@ apply-<root>   environment infra-apply-<root>: waits for your approval (prod: th
 - **Triggers:** a push to `main` (a squash merge) and `workflow_dispatch` only. Never a pull request: the planner's
   and the applier's Workload Identity conditions admit `apply.yml` only on `main`, and the applier only through its
   environment's subject.
-- **Which roots plan:** `scripts/ci-changed.sh` decides, as for `plan.yml`. `envs/apps/` plans apps;
-  `envs/prod/` and `bootstrap/prod/` plan prod; `modules/` and the CI scripts plan both. A manual run plans the root
-  you name. `bootstrap/**` never plans an env root here (section 8).
+- **Which roots plan:** `scripts/ci-changed.sh` decides, with `bootstrap/**` filtered out first. `envs/apps/` plans
+  apps; `envs/prod/` plans prod; `modules/` and the CI scripts plan both. A manual run plans the root you name. A
+  change under `bootstrap/` or `bootstrap/prod/` plans no env root here (section 8); a pull request's `plan.yml` does
+  plan prod for `bootstrap/prod/`.
 - **Both roots in one merge:** `apply-prod` waits for `apply-apps`. It runs when apps applied, was skipped (no
   changes) or was superseded, and never after an apps failure.
 - **Logs:** the public log gets counts only. The job summary, the PR comment and the issue hold counts, resource
@@ -163,9 +164,10 @@ gh variable set APPLY_ENABLED --body plan -R "${LODESTAR_REPO}"
 gh variable list -R "${LODESTAR_REPO}" | cut -f1,2 | grep '^APPLY_ENABLED'
 ```
 
-Expect: `Created variable APPLY_ENABLED` (or `Updated`), then `APPLY_ENABLED` and `plan`. To switch CI applies off,
-for example while you apply by hand (README, "Break-glass"), run `gh variable delete APPLY_ENABLED -R "${LODESTAR_REPO}"`.
-A run that is already waiting for approval keeps waiting: reject it as well.
+Expect: `Created variable APPLY_ENABLED` (or `Updated`), then `APPLY_ENABLED` and `plan`. To stop CI applies while
+keeping dry runs, for example while you apply by hand (README, "Break-glass"), set it to `plan` as above: merges then
+only plan. Deleting it (`gh variable delete APPLY_ENABLED -R "${LODESTAR_REPO}"`) stops dry runs too. A run that is
+already waiting for approval keeps waiting: reject it as well.
 
 ## 5. Superseded and stale runs
 
@@ -219,7 +221,7 @@ message, reproduce it with a local plan (README, "Break-glass"), never by printi
 
 ### 6.2 The "Apply failed in envs/<root>" issue
 
-A failed apply (codes 4, 5 or 6) opens one issue `Apply failed in envs/<root>`, or updates it if it is already open.
+A failed apply (codes 1, 4, 5 or 6) opens one issue `Apply failed in envs/<root>`, or updates it if it is already open.
 Its body is the redacted summary and the run's link. The next run that applies and verifies that root closes it
 with `Applied and verified in the latest run: <run url>`. A run that didn't reach the apply (rejected, superseded,
 not configured, or a failed download or setup) opens no issue; the PR comment says which. Don't close the issue by
@@ -265,7 +267,8 @@ tofu -chdir=envs/apps plan
 ```
 
 Expect: `Error: Error acquiring the state lock`, then a `Lock Info:` block: its `ID:` line is the lock id,
-`Operation:` is `OperationTypeApply` and `Who:` names a GitHub runner. A plan that runs instead means the lock is
+`Operation:` is `OperationTypeApply` (the apply was interrupted) or `OperationTypePlan` (the verify plan was), and
+`Who:` names a GitHub runner. A plan that runs instead means the lock is
 already free: stop here.
 
 ✏️ Release it (it asks for `yes`):
@@ -424,11 +427,12 @@ tofu -chdir=envs/apps plan
 
 Expect: `Apply complete! Resources: 0 added, 0 changed, 0 destroyed, 12 forgotten.`, then `No changes.`
 
-Removed secrets: `TF_CI_GITHUB_REPOSITORY`, `TF_CI_GITHUB_REPO_ID`, `TF_CI_SUB_CLAIM_PREFIX`, `TF_PROD_CI_GITHUB_REPOSITORY`, `TF_PROD_CI_GITHUB_OWNER_ID`, `TF_PROD_CI_GITHUB_REPO_ID` and `TF_PROD_CI_SUB_CLAIM_PREFIX` are no longer read; delete them after rollout step 2b (`gh secret delete <name> -R "${LODESTAR_REPO}"`).
+Removed secrets: `TF_CI_GITHUB_REPOSITORY`, `TF_CI_GITHUB_REPO_ID`, `TF_CI_SUB_CLAIM_PREFIX`, `TF_PROD_CI_GITHUB_REPOSITORY`, `TF_PROD_CI_GITHUB_OWNER_ID`, `TF_PROD_CI_GITHUB_REPO_ID` and `TF_PROD_CI_SUB_CLAIM_PREFIX` are no longer read by any gate or root. The three `TF_CI_*` still mask the planner's addresses (`REDACT_CI_*` in the apps jobs) while `envs/apps` state holds them; delete them after rollout step 2b, once no state address holds the prefix (`gh secret delete <name> -R "${LODESTAR_REPO}"`).
 
 **2c. `bootstrap/`, the new parts.** The applier (its own pool `github-infra-apply`, the service account
 `tofu-applier`, and its conditioned grants) and the planner's provider condition extended to admit `apply.yml` on
-`main`.
+`main`. If either flag is already in `bootstrap/terraform.tfvars` as `false`, set it to `true` by hand first: the
+block below only appends a missing key.
 
 ✏️ Local file, then a saved plan.
 
@@ -444,8 +448,7 @@ tofu -chdir=bootstrap show -no-color ci-applier.tfplan | grep -E 'will be (updat
 Expect: `Plan: 16 to add, 1 to change, 0 to destroy.`, then `0` (every create is under `module.applier[0]`: the pool,
 the provider, the service account, 1 Workload Identity binding, 3 project roles, 6 conditioned IAM-admin roles, the
 state bucket grant, the state key grant and 1 billing role), then exactly one line,
-`# module.ci_planner.google_iam_workload_identity_pool_provider.ci will be updated in-place`. If either flag was
-already `false` in the file, set it to `true` by hand first. Stop on anything else.
+`# module.ci_planner.google_iam_workload_identity_pool_provider.ci will be updated in-place`. Stop on anything else.
 
 ✏️ Creates the applier and changes the planner's condition.
 
@@ -515,19 +518,29 @@ any change (something is pending in `envs/apps`: find out why before going on). 
 (`The given credential is rejected by the attribute condition` or `getAccessToken denied`) means 2c's condition
 hasn't propagated or wasn't applied: wait a few minutes and run again.
 
-🔍 The run's log is public: count every identifier in it (the values come from your tfvars and are never printed).
+🔍 The run's log is public: count every identifier in it, this repository's own IDs from `bootstrap/terraform.tfvars`
+included (the values are never printed), and check that neither tfvars file is tracked by Git.
 
 ```bash
 LOG="$(mktemp)"
 gh run view "$(gh run list --workflow apply.yml -R "${LODESTAR_REPO}" --limit 1 --json databaseId --jq '.[0].databaseId')" --log -R "${LODESTAR_REPO}" > "${LOG}"
+scan() {
+  value="$(sed -n "s/^${2} *= *\"\(.*\)\"\$/\1/p" "${1}" | head -n 1)"
+  [ -n "${value}" ] && printf '%s %s: %s\n' "${1}" "${2}" "$(grep -cF -- "${value}" "${LOG}")"
+}
 for key in project_id project_number billing_account budget_id state_bucket state_kms_key_id github_owner_id github_repo_id; do
-  value="$(sed -n "s/^${key} *= *\"\(.*\)\"\$/\1/p" envs/apps/terraform.tfvars | head -n 1)"
-  [ -n "${value}" ] && printf '%s: %s\n' "${key}" "$(grep -cF -- "${value}" "${LOG}")"
+  scan envs/apps/terraform.tfvars "${key}"
+done
+for key in ci_github_owner_id ci_github_repo_id ci_sub_claim_prefix; do
+  scan bootstrap/terraform.tfvars "${key}"
 done
 rm -f "${LOG}"
+git ls-files bootstrap/terraform.tfvars envs/apps/terraform.tfvars | wc -l
 ```
 
-Expect: `0` for every key. Any other number is a leak: delete the run (`gh run delete`), and stop.
+Expect: `0` for every key, then `0` tracked tfvars files. Any other count in the log is a leak: delete the run
+(`gh run delete`), and stop. A tracked tfvars file must never be committed: remove it from the index
+(`git rm --cached <file>`) before anything is pushed.
 
 ### Step 4: the first real run
 
@@ -594,8 +607,23 @@ IAM"](ci-applier-roles.md#not-enforced-by-iam) lists each item with its source. 
 - an unconditioned project-wide `secretAccessor` grant;
 - Autokey key handles, and the KMS location-name format (it fails closed).
 
-What still controls them: your approval of every apply, the plan guards of section 3 (each of these hits
-`privileged-iam`, `identity` or `destroy`), and the audit logs. So: read every guard hit before you pass an
+What still controls them, per item (the guards of section 3):
+
+| Risk | Guard that fires | Otherwise |
+| --- | --- | --- |
+| service-account IAM and service-account keys | `privileged-iam` | |
+| the CI pools and providers, and everything under `gcp-github-wif` | `identity` | |
+| a service account itself (create, change) | none | the approval and the audit logs |
+| disabling an API | `destroy` (it deletes a `google_project_service`) | |
+| enabling an API | none | the approval and the audit logs |
+| billing-account IAM | `privileged-iam` | |
+| budgets | none | the approval and the audit logs |
+| audit config, IAM policies, custom roles, Principal Access Boundary | `privileged-iam` | |
+| an unconditioned project-level `secretAccessor` grant | `privileged-iam` | |
+| Autokey key handles | none | the approval and the audit logs |
+| the KMS location-name format | none | it fails closed: only `keyRings.create` is blocked |
+
+So the approval and the audit logs are the only control for the rows without a guard. So: read every guard hit before you pass an
 `allow_*` input, and never pass one on a run whose plan you haven't read.
 
 Also outside IAM: anyone with write access to this repository can change the workflow or the scripts in a PR, and

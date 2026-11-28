@@ -215,7 +215,7 @@ set_secret TF_STATE_BUCKET state_bucket
 set_secret TF_STATE_KMS_KEY_ID state_kms_key_id
 ```
 
-Expect: one `Set Actions secret` line per secret. Removed secrets: `TF_CI_GITHUB_REPOSITORY`, `TF_CI_GITHUB_REPO_ID`, `TF_CI_SUB_CLAIM_PREFIX`, `TF_PROD_CI_GITHUB_REPOSITORY`, `TF_PROD_CI_GITHUB_OWNER_ID`, `TF_PROD_CI_GITHUB_REPO_ID` and `TF_PROD_CI_SUB_CLAIM_PREFIX` are no longer read; delete them after rollout step 2b (`gh secret delete <name> -R "${LODESTAR_REPO}"`). Check that all thirteen apps secrets exist (names only; once section 9 is done the list also holds the 8 `TF_PROD_*` secrets, 21 in total):
+Expect: one `Set Actions secret` line per secret. Removed secrets: `TF_CI_GITHUB_REPOSITORY`, `TF_CI_GITHUB_REPO_ID`, `TF_CI_SUB_CLAIM_PREFIX`, `TF_PROD_CI_GITHUB_REPOSITORY`, `TF_PROD_CI_GITHUB_OWNER_ID`, `TF_PROD_CI_GITHUB_REPO_ID` and `TF_PROD_CI_SUB_CLAIM_PREFIX` are no longer read by any gate or root. The three `TF_CI_*` still mask the planner's addresses (`REDACT_CI_*` in the apps jobs) while `envs/apps` state holds them; delete them after rollout step 2b, once no state address holds the prefix (`gh secret delete <name> -R "${LODESTAR_REPO}"`). Check that all thirteen apps secrets exist (names only; once section 9 is done the list also holds the 8 `TF_PROD_*` secrets, 21 in total):
 
 ```bash
 gh secret list --repo "${LODESTAR_REPO}" | cut -f1 | sort

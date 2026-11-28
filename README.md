@@ -120,10 +120,18 @@ before CI applies existed; those runbooks' by-hand commands stay valid until the
 
 When CI can't apply (GitHub Actions or the applier is down, or a lock needs clearing), the owner applies by hand, with
 their own login, following the same runbooks: plan into a file, review it with the runbook's checks, apply that
-file, delete it, then plan again for `No changes`. First switch CI applies off (delete `APPLY_ENABLED`) and reject any
-waiting run, and open an issue that says why break-glass was used. Afterwards, a dry run
-(`gh workflow run apply.yml -R <owner>/lodestar-infra -f root=<root> -f mode=plan`) must report `No changes` before `APPLY_ENABLED` goes back to
-`true`. A lock left by an interrupted CI apply: [`docs/operations/ci-applies.md`](docs/operations/ci-applies.md),
+file, delete it, then plan again for `No changes`. First set `APPLY_ENABLED` to `plan` (merges then only plan, and
+dry runs still work), reject any waiting run, and open an issue that says why break-glass was used. Afterwards, a dry
+run must report `No changes` before `APPLY_ENABLED` goes back to `true` (`root=prod` for production):
+
+```sh
+unset GH_REPO
+LODESTAR_REPO="$(git remote get-url origin | sed -E 's#^.*github\.com[:/]##; s#\.git$##')"
+gh variable set APPLY_ENABLED --body plan -R "${LODESTAR_REPO}"
+gh workflow run apply.yml -R "${LODESTAR_REPO}" -f root=apps -f mode=plan
+```
+
+A lock left by an interrupted CI apply: [`docs/operations/ci-applies.md`](docs/operations/ci-applies.md),
 section 7.
 
 The step-by-step guides live in the fullstack template repository: `wiki/gke-cluster-setup.md` and
