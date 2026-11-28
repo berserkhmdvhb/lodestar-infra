@@ -697,7 +697,7 @@ with mock providers.
   `false`), so the owner applies L5.9's steps one change at a time. New bootstrap outputs `ci_*` (the planner's,
   moved) and `applier_*`.
 
-- [ ] **The planner, moved, without destroying it.**
+- [x] **The planner, moved, without destroying it.**
   - Bootstrap calls `modules/gcp-ci-planner` with the same inputs as today. The state bucket and key come from
     `module.state`'s outputs; the rest become bootstrap variables, with placeholders in `terraform.tfvars.example`.
   - It has one `import` block per resource **instance**, so each per-role binding gets its own. Their ids are built
@@ -705,22 +705,24 @@ with mock providers.
   - The env roots drop the call and the planner's outputs.
   - **Verify on OpenTofu 1.13.9** that a `removed` block forgets without destroying. If it can't, use no `removed`
     block, and L5.8's runbook gives `tofu state rm` instead. Record which in the commit body.
-- [ ] **The applier:** `module "applier"` with `count = var.enable_applier ? 1 : 0`, its roles from
+- [x] **The applier:** `module "applier"` with `count = var.enable_applier ? 1 : 0`, its roles from
   `roles/<root>.json`, and its own pool (the module's default `github-infra-apply`).
-- [ ] **The prod custom role moves to `bootstrap/prod`** (the L5.2 round-2 ruling).
+- [x] **The prod custom role moves to `bootstrap/prod`** (the L5.2 round-2 ruling).
   - The `modules/gcp-gke-connect-role` call leaves `envs/prod`.
   - `envs/prod` builds the role's full name from `var.project_id` and the role id.
   - If production state already exists, the move uses the same import-and-release path as the planner. Otherwise
     it's a plain create in `bootstrap/prod`. The builder checks the plan's L4 Executed notes to tell which, and
     the runbook covers both.
-- [ ] **Tests** (tests first, mock providers):
+- [x] **Tests** (tests first, mock providers):
   - With both flags `false`, the bootstrap plan has the planner's resource instances, no applier and today's planner
     condition.
   - With `planner_admits_apply = true`, the condition admits `apply.yml`.
   - With `enable_applier = true`, the applier exists.
   - The env roots' tests assert no `ci_planner` module and no planner outputs.
   - `state-moves.bats` asserts the import block addresses match the module's resource addresses one to one.
-- [ ] **Commit:** `feat(bootstrap): every CI identity in the bootstrap roots; the applier behind a flag`.
+- [x] **Commit:** `feat(bootstrap): every CI identity in the bootstrap roots; the applier behind a flag`.
+
+**Executed (2026-11-28):** 3b91c19..ea51af4. `bootstrap/` imports the apps planner (12 import blocks, ids from variables; `import_ci_planner`, default true, gates them because mock-provider tests panic on imports). `envs/apps` forgets it with `removed { destroy = false }`, proven a forget on OpenTofu 1.13.9 offline. `bootstrap/prod` creates the prod planner and the custom role (prod isn't built). The applier sits behind `enable_applier`. Review: no destroy path, and the 9 import-id formats were verified. 1 fix round: quota project in the bootstrap providers, the prod token-exchange APIs, the 2a count corrected to 1 state-only change. 16 `tofu test` roots and 145 bats green. One read-only API call slipped through in an experiment (owner told; credentials now blocked in every brief).
 
 ### Task L5.4: Plan-side scripts: keep the encrypted plan, check it, and the policy guards
 **Files:**
