@@ -245,8 +245,7 @@ tofu -chdir=bootstrap/prod init
 tofu -chdir=bootstrap/prod plan -out=bootstrap-prod.tfplan
 ```
 
-Expect: `Plan: 39 to add, 0 to change, 0 to destroy.` The 39, all creates, computed from `bootstrap/prod/*.tf` and its
-modules, not read from a run:
+Expect: `Plan: 39 to add, 0 to change, 0 to destroy.` The 39, all creates, are computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses:
 
 | Address | Resources |
 | --- | --- |
@@ -403,7 +402,7 @@ The L4.3 report counted 51 resources for 2 services (one with 1 secret key, one 
 | `secrets["<key>"]` | 1 each (the conditional grant) plus 1 per secret key | per service, per key |
 
 The custom role and the CI planner (13 of the report's resources) now live in `bootstrap/prod` (step 2). The fixed
-part is 9 + 4 + 2 + 2 + 3 + 2 + 1 = 23. With S services and K secret keys in total:
+part is 9 + 4 + 2 + 2 + 3 + 2 + 1 = 23 (computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses). With S services and K secret keys in total:
 
 `N = 23 + 10 * S + K`
 
@@ -509,14 +508,14 @@ Expect: `wc` shows S lines for the first file and K lines for the second, matchi
 
 Why: `plan-prod` and `drift-prod` plan `envs/prod` with its own read-only planner, so nothing in the `apps` project
 can read production state. Follow [CI identity runbook, section 9](ci-identity-runbook.md#9-production-planner)
-in full, with `LODESTAR_REPO` from your env file and `GH_REPO` unset: the 12 secrets and 2 variables, the first
+in full, with `LODESTAR_REPO` from your env file and `GH_REPO` unset: the 8 secrets and 2 variables, the first
 drift run and the public-log identifier scan. Do not copy its commands here.
 
 In the same sitting, set the applier's two secrets of the environment `infra-apply-prod`
 ([CI applies, rollout step 5](operations/ci-applies.md#step-5-production), item 3): once `APPLY_ENABLED` is `true`,
 the next merge that touches production waits for your approval and needs them.
 
-Expect (from that section): `gh secret list` shows 12 `TF_PROD_*` secrets and `gh variable list` shows 2; the run
+Expect (from that section): `gh secret list` shows 8 `TF_PROD_*` secrets and `gh variable list` shows 2; the run
 `Drift envs/prod` succeeds and its summary says `No changes.`; the log scan prints `0`. A permission error right after
 the apply is IAM propagation: wait and run the drift again. A scan count above `0` is a leak: delete the run first,
 then follow that section.
@@ -1111,7 +1110,7 @@ A short list; nothing here has been run.
   2. Delete the production secrets only after their values are saved elsewhere: they are not recoverable.
   3. Set `deletion_protection = false` for the cluster, apply, then `tofu -chdir=envs/prod destroy` (the key ring and
      key stop it; remove them from state with `tofu -chdir=envs/prod state rm` rather than lifting `prevent_destroy`).
-  4. Delete the 12 secrets and 2 variables of the production planner (the rollback of
+  4. Delete the 8 secrets and 2 variables of the production planner (the rollback of
      [CI identity runbook section 9](ci-identity-runbook.md#rollback-of-the-production-planner)) and the
      `production` environment variables of step 9.
   5. The state bucket and its key come last, and are removed by deleting the project

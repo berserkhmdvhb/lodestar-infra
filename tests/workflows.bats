@@ -256,6 +256,11 @@ tfvars() { grep -E '^ +TF_VAR_[a-z_]+: ' <<<"$1" | sed 's/^ *//' | sort -u; }
 @test "no workflow passes TF_VAR_ci_* (the CI identities live in bootstrap), and no env root declares a ci_* variable" {
   run ! grep -n 'TF_VAR_ci_' "$ROOT"/.github/workflows/*.yml
   run ! grep -nE '^variable "ci_' "$ROOT"/envs/apps/*.tf "$ROOT"/envs/prod/*.tf
+  run ! grep -nE 'TF_CI_GITHUB_|TF_CI_SUB_CLAIM_PREFIX|TF_PROD_CI_GITHUB_|TF_PROD_CI_SUB_CLAIM_PREFIX' "$ROOT"/.github/workflows/*.yml
+  for f in plan.yml drift.yml; do
+    grep -q 'secrets.GCP_CI_WIF_PROVIDER' "$ROOT/.github/workflows/$f"
+    grep -q 'secrets.TF_PROD_CI_SA' "$ROOT/.github/workflows/$f"
+  done
 }
 
 @test "apply.yml: plan jobs use the planner, apply jobs check then use the applier's environment secrets" {

@@ -196,9 +196,7 @@ printf '%s' "$(tofu -chdir=bootstrap output -raw ci_workload_identity_provider)"
 printf '%s' "$(tofu -chdir=bootstrap output -raw ci_service_account)" | gh secret set GCP_CI_SA --repo "${LODESTAR_REPO}"
 ```
 
-The other fourteen secrets come from the tfvars files: eleven from `envs/apps/terraform.tfvars`, and the three
-`TF_CI_*` from `bootstrap/terraform.tfvars` (no env root reads them; the workflows check them before planning, and
-GitHub masks them). Each function reads one key and pipes it to `gh`:
+The other eleven secrets come from `envs/apps/terraform.tfvars`. The function reads one key and pipes it to `gh`:
 
 ```bash
 set_secret() {
@@ -215,23 +213,16 @@ set_secret TF_GITHUB_REPO_ID github_repo_id
 set_secret TF_SUB_CLAIM_PREFIX sub_claim_prefix
 set_secret TF_STATE_BUCKET state_bucket
 set_secret TF_STATE_KMS_KEY_ID state_kms_key_id
-set_ci_secret() {
-  sed -n "s/^${2} *= *\"\(.*\)\"\$/\1/p" bootstrap/terraform.tfvars | head -n 1 | tr -d '\n' | gh secret set "${1}" --repo "${LODESTAR_REPO}"
-}
-set_ci_secret TF_CI_GITHUB_REPOSITORY ci_github_repository
-set_ci_secret TF_CI_GITHUB_REPO_ID ci_github_repo_id
-set_ci_secret TF_CI_SUB_CLAIM_PREFIX ci_sub_claim_prefix
 ```
 
-Expect: one `Set Actions secret` line per secret. Check that all sixteen apps secrets exist (names only; once section 9 is done the list also holds the 12 `TF_PROD_*` secrets, 28 in total):
+Expect: one `Set Actions secret` line per secret. Removed secrets: `TF_CI_GITHUB_REPOSITORY`, `TF_CI_GITHUB_REPO_ID`, `TF_CI_SUB_CLAIM_PREFIX`, `TF_PROD_CI_GITHUB_REPOSITORY`, `TF_PROD_CI_GITHUB_OWNER_ID`, `TF_PROD_CI_GITHUB_REPO_ID` and `TF_PROD_CI_SUB_CLAIM_PREFIX` are no longer read; delete them after rollout step 2b (`gh secret delete <name> -R "${LODESTAR_REPO}"`). Check that all thirteen apps secrets exist (names only; once section 9 is done the list also holds the 8 `TF_PROD_*` secrets, 21 in total):
 
 ```bash
 gh secret list --repo "${LODESTAR_REPO}" | cut -f1 | sort
 ```
 
-Expect these 16 names (plus the `TF_PROD_*` ones after section 9): `GCP_CI_SA`, `GCP_CI_WIF_PROVIDER`, `TF_BILLING_ACCOUNT`, `TF_BUDGET_DISPLAY_NAME`,
-`TF_BUDGET_ID`, `TF_CI_GITHUB_REPO_ID`, `TF_CI_GITHUB_REPOSITORY`, `TF_CI_SUB_CLAIM_PREFIX`,
-`TF_GITHUB_OWNER_ID`, `TF_GITHUB_REPO_ID`, `TF_GITHUB_REPOSITORY`, `TF_PROJECT_ID`, `TF_PROJECT_NUMBER`,
+Expect these 13 names (plus the `TF_PROD_*` ones after section 9): `GCP_CI_SA`, `GCP_CI_WIF_PROVIDER`, `TF_BILLING_ACCOUNT`, `TF_BUDGET_DISPLAY_NAME`,
+`TF_BUDGET_ID`, `TF_GITHUB_OWNER_ID`, `TF_GITHUB_REPO_ID`, `TF_GITHUB_REPOSITORY`, `TF_PROJECT_ID`, `TF_PROJECT_NUMBER`,
 `TF_STATE_BUCKET`, `TF_STATE_KMS_KEY_ID`, `TF_SUB_CLAIM_PREFIX`.
 
 If a secret is wrong, run `set_secret` for it again. Never set a secret with `echo`.
@@ -247,7 +238,7 @@ gh variable list --repo "${LODESTAR_REPO}"
 ```
 
 Expect exactly these 2 variables, `TF_REGION` and `TF_ZONE`, with your region and zone. The workflows check all
-18 values (16 secrets and 2 variables) and skip the plan with the "not configured yet" notice if one is missing.
+15 values (13 secrets and 2 variables) and skip the plan with the "not configured yet" notice if one is missing.
 
 ## 7. First run
 
@@ -268,10 +259,10 @@ shows its plan summary in the job summary of the `Plan` workflow (the apps job; 
 - In `bootstrap/`: remove the `ci_planner` module call (and the `applier` call, which depends on it) from `ci.tf`,
   the import blocks of `imports.tf` and the two `ci_*` outputs. Plan: only destroys under `module.ci_planner` (and
   `module.applier[0]`) (the one allowed destroy case; anything else is a stop), then apply, by hand.
-- Delete the 2 variables and the 16 secrets:
+- Delete the 2 variables and the 13 secrets:
 
 ```bash
-for name in GCP_CI_SA GCP_CI_WIF_PROVIDER TF_BILLING_ACCOUNT TF_BUDGET_DISPLAY_NAME TF_BUDGET_ID TF_CI_GITHUB_REPO_ID TF_CI_GITHUB_REPOSITORY TF_CI_SUB_CLAIM_PREFIX TF_GITHUB_OWNER_ID TF_GITHUB_REPO_ID TF_GITHUB_REPOSITORY TF_PROJECT_ID TF_PROJECT_NUMBER TF_STATE_BUCKET TF_STATE_KMS_KEY_ID TF_SUB_CLAIM_PREFIX; do
+for name in GCP_CI_SA GCP_CI_WIF_PROVIDER TF_BILLING_ACCOUNT TF_BUDGET_DISPLAY_NAME TF_BUDGET_ID TF_GITHUB_OWNER_ID TF_GITHUB_REPO_ID TF_GITHUB_REPOSITORY TF_PROJECT_ID TF_PROJECT_NUMBER TF_STATE_BUCKET TF_STATE_KMS_KEY_ID TF_SUB_CLAIM_PREFIX; do
   gh secret delete "${name}" --repo "${LODESTAR_REPO}"
 done
 gh variable delete TF_REGION --repo "${LODESTAR_REPO}"
@@ -301,10 +292,6 @@ these. Where each value comes from:
 | `TF_PROD_PROJECT_NUMBER` | secret | tfvars, `project_number` |
 | `TF_PROD_BILLING_ACCOUNT` | secret | tfvars, `billing_account` |
 | `TF_PROD_SERVICES` | secret | tfvars, `services` as one compact JSON line (below) |
-| `TF_PROD_CI_GITHUB_REPOSITORY` | secret | `bootstrap/prod/terraform.tfvars`, `ci_github_repository` |
-| `TF_PROD_CI_GITHUB_OWNER_ID` | secret | `bootstrap/prod/terraform.tfvars`, `ci_github_owner_id` |
-| `TF_PROD_CI_GITHUB_REPO_ID` | secret | `bootstrap/prod/terraform.tfvars`, `ci_github_repo_id` |
-| `TF_PROD_CI_SUB_CLAIM_PREFIX` | secret | `bootstrap/prod/terraform.tfvars`, `ci_sub_claim_prefix` |
 | `TF_PROD_STATE_BUCKET` | secret | `bootstrap/prod` output `state_bucket` (also tfvars `state_bucket`) |
 | `TF_PROD_STATE_KMS_KEY_ID` | secret | `bootstrap/prod` output `kms_key_id` (also tfvars `state_kms_key_id`) |
 | `TF_PROD_REGION` | variable | tfvars, `region` (the region is not identifying) |
@@ -326,8 +313,7 @@ printf '%s' "$(tofu -chdir=bootstrap/prod output -raw ci_workload_identity_provi
 printf '%s' "$(tofu -chdir=bootstrap/prod output -raw ci_service_account)" | gh secret set TF_PROD_CI_SA -R "${LODESTAR_REPO}"
 ```
 
-The string keys come from the tfvars files: the `TF_PROD_CI_*` four from `bootstrap/prod/terraform.tfvars`, the rest
-from `envs/prod/terraform.tfvars`. Each function reads one key and pipes it to `gh`:
+The string keys come from `envs/prod/terraform.tfvars`. The function reads one key and pipes it to `gh`:
 
 ```bash
 set_prod_secret() {
@@ -338,13 +324,6 @@ set_prod_secret TF_PROD_PROJECT_NUMBER project_number
 set_prod_secret TF_PROD_BILLING_ACCOUNT billing_account
 set_prod_secret TF_PROD_STATE_BUCKET state_bucket
 set_prod_secret TF_PROD_STATE_KMS_KEY_ID state_kms_key_id
-set_prod_ci_secret() {
-  sed -n "s/^${2} *= *\"\(.*\)\"\$/\1/p" bootstrap/prod/terraform.tfvars | head -n 1 | tr -d '\n' | gh secret set "${1}" -R "${LODESTAR_REPO}"
-}
-set_prod_ci_secret TF_PROD_CI_GITHUB_REPOSITORY ci_github_repository
-set_prod_ci_secret TF_PROD_CI_GITHUB_OWNER_ID ci_github_owner_id
-set_prod_ci_secret TF_PROD_CI_GITHUB_REPO_ID ci_github_repo_id
-set_prod_ci_secret TF_PROD_CI_SUB_CLAIM_PREFIX ci_sub_claim_prefix
 ```
 
 `services` is a map of objects, so it goes in as one secret holding compact JSON. `tofu console` evaluates the
@@ -375,7 +354,7 @@ gh secret list -R "${LODESTAR_REPO}" | cut -f1 | grep '^TF_PROD_' | sort
 gh variable list -R "${LODESTAR_REPO}" | cut -f1 | grep '^TF_PROD_'
 ```
 
-Expect 12 secrets and 2 variables.
+Expect 8 secrets and 2 variables.
 
 How the logs stay clean: every value is a secret, so GitHub masks it. For `TF_PROD_SERVICES` the job also parses the JSON
 with `jq` before any `tofu` command and registers every string and number in it with `::add-mask::`, plus the owner
@@ -415,10 +394,10 @@ and the scan above would not find the escaped one, so also run `grep -c` for eac
 
 ### Rollback of the production planner
 
-Delete the 12 secrets and the 2 variables:
+Delete the 8 secrets and the 2 variables:
 
 ```bash
-for name in TF_PROD_CI_WIF_PROVIDER TF_PROD_CI_SA TF_PROD_PROJECT_ID TF_PROD_PROJECT_NUMBER TF_PROD_BILLING_ACCOUNT TF_PROD_SERVICES TF_PROD_CI_GITHUB_REPOSITORY TF_PROD_CI_GITHUB_OWNER_ID TF_PROD_CI_GITHUB_REPO_ID TF_PROD_CI_SUB_CLAIM_PREFIX TF_PROD_STATE_BUCKET TF_PROD_STATE_KMS_KEY_ID; do
+for name in TF_PROD_CI_WIF_PROVIDER TF_PROD_CI_SA TF_PROD_PROJECT_ID TF_PROD_PROJECT_NUMBER TF_PROD_BILLING_ACCOUNT TF_PROD_SERVICES TF_PROD_STATE_BUCKET TF_PROD_STATE_KMS_KEY_ID; do
   gh secret delete "${name}" -R "${LODESTAR_REPO}"
 done
 gh variable delete TF_PROD_REGION -R "${LODESTAR_REPO}"

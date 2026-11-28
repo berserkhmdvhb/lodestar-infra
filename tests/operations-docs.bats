@@ -276,3 +276,11 @@ links_resolve() {
   grep -qF '`bootstrap` output `applier_service_account`' "$ROOT/docs/ci-identity-runbook.md"
   run ! grep -qF 'envs/apps output -raw CI_' "$ROOT/docs/ci-identity-runbook.md"
 }
+
+@test "the secrets nothing reads are listed for deletion, and the computed prod counts are marked" {
+  for f in "$NEWDIR/ci-applies.md" "$ROOT/docs/ci-identity-runbook.md"; do
+    grep -qF 'are no longer read; delete them after rollout step 2b' "$f" || { echo "no removal line in $f"; return 1; }
+  done
+  [ "$(grep -cF 'computed from the config, not yet observed in a real plan' "$ROOT/docs/production-runbook.md")" -ge 2 ]
+  [ "$(grep -cF 'computed from the config, not yet observed in a real plan' "$NEWDIR/ci-applies.md")" -ge 2 ]
+}

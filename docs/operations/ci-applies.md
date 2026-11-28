@@ -424,6 +424,8 @@ tofu -chdir=envs/apps plan
 
 Expect: `Apply complete! Resources: 0 added, 0 changed, 0 destroyed, 12 forgotten.`, then `No changes.`
 
+Removed secrets: `TF_CI_GITHUB_REPOSITORY`, `TF_CI_GITHUB_REPO_ID`, `TF_CI_SUB_CLAIM_PREFIX`, `TF_PROD_CI_GITHUB_REPOSITORY`, `TF_PROD_CI_GITHUB_OWNER_ID`, `TF_PROD_CI_GITHUB_REPO_ID` and `TF_PROD_CI_SUB_CLAIM_PREFIX` are no longer read; delete them after rollout step 2b (`gh secret delete <name> -R "${LODESTAR_REPO}"`).
+
 **2c. `bootstrap/`, the new parts.** The applier (its own pool `github-infra-apply`, the service account
 `tofu-applier`, and its conditioned grants) and the planner's provider condition extended to admit `apply.yml` on
 `main`.
@@ -553,9 +555,9 @@ When production is built ([production runbook](../production-runbook.md)): the s
 its applier from the start.
 
 1. **`bootstrap/prod`** (production runbook step 2.1, with `enable_applier` and `planner_admits_apply` already `true`
-   in its tfvars): `Plan: 39 to add, 0 to change, 0 to destroy.`, all creates. Stop on anything else.
+   in its tfvars): `Plan: 39 to add, 0 to change, 0 to destroy.`, all creates (computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses). Stop on anything else.
 2. **`envs/prod`**, the first build, by hand (production runbook step 3): `Plan: N to add, 0 to change, 0 to destroy.`
-   with N from its step 3.3, then `No changes.` Stop on any destroy or replace.
+   with N from its step 3.3 (N = 23 + 10 * S + K, computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses), then `No changes.` Stop on any destroy or replace.
 3. **The secrets:** the planner's `TF_PROD_*` secrets (production runbook step 4), and the applier's, in the
    production terminal:
 
