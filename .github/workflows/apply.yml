@@ -16,12 +16,15 @@ name: Apply
 #
 # Superseded, per root (design 5.6, amended): there are no concurrency groups, since GitHub cancels a pending job by
 # queue time, not by commit, and a push plans only the roots its own commit touched, so a group could drop a change.
-# Instead each apply job, after approval and before download, checks out with fetch-depth: 0 (all branches, with the
-# job token, not persisted) and runs scripts/ci-superseded.sh against origin/main: if a commit on main
-# after this run's commit would plan the same root (the plan filter's own rules), it skips with "superseded by <short
-# sha>; that run applies it", because that run's plan of the root contains this one. A commit that is no longer on
+# Instead each apply job, after approval and before download, checks out main (ref: main, fetch-depth: 0, with the
+# job token, not persisted) and runs scripts/ci-superseded.sh against that tip (HEAD). If a commit on main after this
+# run's commit would plan the same root (the plan filter's own rules), it skips with "superseded by <short sha>, a
+# later change to envs/<root>; its run plans this root (check that run's status)", since that plan contains this
+# one. Otherwise it detaches to this run's commit and asserts HEAD is it. A commit that is no longer on
 # main fails closed. Safety doesn't depend on ordering: the state lock (-lock-timeout=5m) serialises applies, and
 # OpenTofu refuses a stale saved plan with nothing applied, reported as "stale: re-run the workflow".
+# When apps comes back superseded, apply-prod still runs (the owner's approval is the gate), with a notice to approve
+# prod only after the superseding run has applied apps, since a shared module change would reach prod first.
 # Comments and issues come from comment-plan-<root> and report-<root>, which hold no cloud credential and run no
 # tofu; the jobs with id-token: write hold no write-scoped GitHub token except actions: write on the apply jobs.
 # Never on pull_request: the planner's and the applier's WIF conditions admit only push and workflow_dispatch of
@@ -538,10 +541,12 @@ jobs:
       actions: write
     outputs:
       result: ${{ steps.result.outputs.result }}
+      superseded_by: ${{ steps.superseded.outputs.by }}
       summary: ${{ steps.encode.outputs.summary }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: main
           persist-credentials: false
           fetch-depth: 0
 
@@ -550,7 +555,15 @@ jobs:
         env:
           SHA: ${{ github.sha }}
         run: |
-          scripts/ci-superseded.sh apps "${SHA}" origin/main
+          scripts/ci-superseded.sh apps "${SHA}" HEAD
+
+      - name: Check out this run's commit
+        if: steps.superseded.outputs.superseded == 'false'
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          git checkout --quiet --detach "${SHA}"
+          if [[ "$(git rev-parse HEAD)" != "${SHA}" ]]; then echo "::error::HEAD is not this run's commit; nothing is applied"; exit 1; fi
 
       - name: Check that the applier is configured
         if: steps.superseded.outputs.superseded == 'false'
@@ -674,7 +687,7 @@ jobs:
           BY: ${{ steps.superseded.outputs.by }}
         run: |
           if [[ "${SUPERSEDED}" == "true" ]]; then
-            echo "superseded by ${BY}; that run applies it" > "${RUNNER_TEMP}/summary.md"
+            echo "superseded by ${BY}, a later change to envs/apps; its run plans this root (check that run's status)" > "${RUNNER_TEMP}/summary.md"
             echo "result=superseded" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
@@ -796,10 +809,12 @@ jobs:
       actions: write
     outputs:
       result: ${{ steps.result.outputs.result }}
+      superseded_by: ${{ steps.superseded.outputs.by }}
       summary: ${{ steps.encode.outputs.summary }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: main
           persist-credentials: false
           fetch-depth: 0
 
@@ -808,7 +823,23 @@ jobs:
         env:
           SHA: ${{ github.sha }}
         run: |
-          scripts/ci-superseded.sh prod "${SHA}" origin/main
+          scripts/ci-superseded.sh prod "${SHA}" HEAD
+
+      - name: Check out this run's commit
+        if: steps.superseded.outputs.superseded == 'false'
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          git checkout --quiet --detach "${SHA}"
+          if [[ "$(git rev-parse HEAD)" != "${SHA}" ]]; then echo "::error::HEAD is not this run's commit; nothing is applied"; exit 1; fi
+
+      - name: Note when apps was superseded
+        if: steps.superseded.outputs.superseded == 'false' && needs.apply-apps.outputs.result == 'superseded'
+        env:
+          BY: ${{ needs.apply-apps.outputs.superseded_by }}
+        run: |
+          echo "::notice::apps was superseded by ${BY}; approve prod after that run has applied apps"
+          echo "apps was superseded by ${BY}; approve prod after that run has applied apps" >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Check that the applier is configured
         if: steps.superseded.outputs.superseded == 'false'
@@ -925,7 +956,7 @@ jobs:
           BY: ${{ steps.superseded.outputs.by }}
         run: |
           if [[ "${SUPERSEDED}" == "true" ]]; then
-            echo "superseded by ${BY}; that run applies it" > "${RUNNER_TEMP}/summary.md"
+            echo "superseded by ${BY}, a later change to envs/prod; its run plans this root (check that run's status)" > "${RUNNER_TEMP}/summary.md"
             echo "result=superseded" >> "${GITHUB_OUTPUT}"
             exit 0
           fi

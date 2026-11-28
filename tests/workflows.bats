@@ -379,7 +379,7 @@ run_block() { step "$1" "$2" | awk '/^        run: \|$/ {on=1; next} on' | sed '
     : > "$BATS_TEST_TMPDIR/o"
     APPLY=skipped SUPERSEDED=true BY=abc1234 RUNNER_TEMP="$BATS_TEST_TMPDIR" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/o" bash -e -c "$code"
     grep -qx 'result=superseded' "$BATS_TEST_TMPDIR/o"
-    grep -qx 'superseded by abc1234; that run applies it' "$BATS_TEST_TMPDIR/summary.md"
+    grep -qx "superseded by abc1234, a later change to envs/${r}; its run plans this root (check that run's status)" "$BATS_TEST_TMPDIR/summary.md"
   done
 }
 
@@ -410,10 +410,21 @@ run_block() { step "$1" "$2" | awk '/^        run: \|$/ {on=1; next} on' | sed '
     first="$(grep -m2 -E '^      - (name|uses):' <<<"$b")"
     [ "$(head -n1 <<<"$first")" = "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1" ]
     [ "$(tail -n1 <<<"$first")" = "      - name: Check that no later commit on main supersedes this apply" ]
-    grep -A3 -F 'uses: actions/checkout@' <<<"$b" | grep -qx '          fetch-depth: 0'
+    co="$(grep -A4 -F 'uses: actions/checkout@' <<<"$b")"
+    grep -qx '          ref: main' <<<"$co"
+    grep -qx '          fetch-depth: 0' <<<"$co"
+    grep -qx '          persist-credentials: false' <<<"$co"
+    [ "$(grep -c 'uses: actions/checkout@' <<<"$b")" -eq 1 ]
+    next="$(grep -E '^      - (name|uses):' <<<"$b" | sed -n 3p)"
+    [ "$next" = "      - name: Check out this run's commit" ]
+    d="$(step "$b" "Check out this run's commit")"
+    grep -qx "        if: steps.superseded.outputs.superseded == 'false'" <<<"$d"
+    grep -qx '          git checkout --quiet --detach "${SHA}"' <<<"$d"
+    grep -qF 'if [[ "$(git rev-parse HEAD)" != "${SHA}" ]]; then' <<<"$d"
+    grep -qx '          SHA: ${{ github.sha }}' <<<"$d"
     sc="$(step "$b" "Check that no later commit on main supersedes this apply")"
     run ! grep -qE 'git fetch|extraheader' <<<"$b"
-    grep -qx "          scripts/ci-superseded.sh ${r} \"\${SHA}\" origin/main" <<<"$sc"
+    grep -qx "          scripts/ci-superseded.sh ${r} \"\${SHA}\" HEAD" <<<"$sc"
     for n in "Check that the applier is configured" "Download the encrypted plan" "Install OpenTofu (the pinned release only)" \
       "Init, apply and verify (summary only)"; do
       grep -qx "        if: steps.superseded.outputs.superseded == 'false'" <<<"$(step "$b" "$n")"
@@ -450,4 +461,14 @@ run_block() { step "$1" "$2" | awk '/^        run: \|$/ {on=1; next} on' | sed '
     [ "$hit" -eq 1 ] || uncovered+=("$f")
   done
   if [ "${#uncovered[@]}" -gt 0 ]; then printf 'not in on.push.paths: %s\n' "${uncovered[@]}"; false; fi
+}
+
+@test "apply.yml: apply-prod notes, without blocking, that apps was superseded" {
+  grep -qx '      superseded_by: ${{ steps.superseded.outputs.by }}' <<<"$(job "$A" apply-apps)"
+  n="$(step "$(job "$A" apply-prod)" "Note when apps was superseded")"
+  grep -qx "        if: steps.superseded.outputs.superseded == 'false' && needs.apply-apps.outputs.result == 'superseded'" <<<"$n"
+  grep -qx '          BY: ${{ needs.apply-apps.outputs.superseded_by }}' <<<"$n"
+  grep -q '::notice::apps was superseded by ${BY}; approve prod after that run has applied apps' <<<"$n"
+  grep -q 'GITHUB_STEP_SUMMARY' <<<"$n"
+  run ! grep -q 'exit' <<<"$n"
 }
