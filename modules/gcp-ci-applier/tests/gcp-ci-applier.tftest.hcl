@@ -1,0 +1,179 @@
+# Mock-provider tests: no credentials, no API calls.
+mock_provider "google" {
+  mock_resource "google_service_account" {
+    defaults = {
+      name  = "projects/your-project-id/serviceAccounts/tofu-applier@your-project-id.iam.gserviceaccount.com"
+      email = "tofu-applier@your-project-id.iam.gserviceaccount.com"
+    }
+  }
+}
+
+variables {
+  project_id        = "your-project-id"
+  project_number    = "123456789"
+  github_repository = "example-owner/example.repo"
+  github_owner_id   = "123"
+  github_repo_id    = "456"
+  sub_claim_prefix  = "repo:example-owner@123/example.repo@456"
+  root              = "apps"
+  project_roles     = ["roles/compute.networkAdmin", "roles/container.admin"]
+  iam_admin_roles   = ["roles/resourcemanager.projectIamAdmin"]
+  grantable_roles   = ["roles/viewer", "roles/container.admin"]
+  state_bucket      = "your-state-bucket"
+  state_kms_key_id  = "projects/your-project-id/locations/europe-west1/keyRings/r/cryptoKeys/k"
+  billing_account   = "000000-000000-000000"
+  billing_roles     = ["roles/billing.viewer"]
+}
+
+run "condition_is_exact_and_escapes_the_repository_name" {
+  command = plan
+
+  assert {
+    condition     = google_iam_workload_identity_pool_provider.applier.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.event_name in ['push', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^example-owner/example\\\\.repo/\\\\.github/workflows/apply\\\\.yml@refs/heads/main$')"
+    error_message = "attribute condition must be the exact stored text, with the dots of the repository name escaped"
+  }
+  assert {
+    condition     = output.applier_attribute_condition == google_iam_workload_identity_pool_provider.applier.attribute_condition
+    error_message = "condition output"
+  }
+}
+
+run "provider_pool_and_outputs" {
+  command = plan
+
+  assert {
+    condition = (
+      google_iam_workload_identity_pool_provider.applier.workload_identity_pool_id == "github-infra"
+      && google_iam_workload_identity_pool_provider.applier.workload_identity_pool_provider_id == "lodestar-infra-apply-apps"
+      && one(google_iam_workload_identity_pool_provider.applier.oidc).issuer_uri == "https://token.actions.githubusercontent.com"
+    )
+    error_message = "default pool id, provider id and issuer"
+  }
+  assert {
+    condition     = output.applier_workload_identity_provider == "projects/123456789/locations/global/workloadIdentityPools/github-infra/providers/lodestar-infra-apply-apps"
+    error_message = "provider resource name output"
+  }
+  assert {
+    condition     = output.applier_service_account == "tofu-applier@your-project-id.iam.gserviceaccount.com"
+    error_message = "service account output"
+  }
+}
+
+run "exactly_one_wif_member" {
+  command = plan
+
+  assert {
+    condition = (
+      google_service_account_iam_member.wif.role == "roles/iam.workloadIdentityUser"
+      && google_service_account_iam_member.wif.member == "principal://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github-infra/subject/repo:example-owner@123/example.repo@456:environment:infra-apply-apps"
+    )
+    error_message = "exactly the environment subject"
+  }
+}
+
+run "prod_root_changes_environment_and_provider" {
+  command = plan
+
+  variables {
+    root = "prod"
+  }
+
+  assert {
+    condition     = endswith(google_service_account_iam_member.wif.member, ":environment:infra-apply-prod") && google_iam_workload_identity_pool_provider.applier.workload_identity_pool_provider_id == "lodestar-infra-apply-prod"
+    error_message = "prod environment and provider id"
+  }
+}
+
+run "no_forbidden_roles_anywhere" {
+  command = plan
+
+  assert {
+    condition = alltrue([for r in concat(
+      [for m in google_project_iam_member.applier : m.role],
+      [for m in google_project_iam_member.applier_iam_admin : m.role],
+      [google_service_account_iam_member.wif.role, google_storage_bucket_iam_member.state.role, google_kms_crypto_key_iam_member.state.role],
+      [for m in google_billing_account_iam_member.applier : m.role],
+    ) : !contains(["roles/owner", "roles/editor"], r)])
+    error_message = "no owner or editor role"
+  }
+}
+
+run "iam_admin_bindings_are_conditioned_and_others_are_not" {
+  command = plan
+
+  assert {
+    condition = (
+      length(google_project_iam_member.applier_iam_admin) == 1
+      && alltrue([for m in google_project_iam_member.applier_iam_admin : (
+        length(m.condition) == 1
+        && strcontains(one(m.condition).expression, "modifiedGrantsByRole")
+        && one(m.condition).expression == "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['roles/viewer', 'roles/container.admin'])"
+      )])
+    )
+    error_message = "every iam admin binding carries the hasOnly condition with exactly the grantable roles"
+  }
+  assert {
+    condition = (
+      length(google_project_iam_member.applier) == 2
+      && alltrue([for m in google_project_iam_member.applier : length(m.condition) == 0 && m.member == "serviceAccount:tofu-applier@your-project-id.iam.gserviceaccount.com"])
+    )
+    error_message = "other project bindings have no condition"
+  }
+}
+
+run "state_and_billing_grants" {
+  command = plan
+
+  assert {
+    condition = (
+      google_storage_bucket_iam_member.state.bucket == "your-state-bucket"
+      && google_storage_bucket_iam_member.state.role == "roles/storage.objectAdmin"
+      && google_storage_bucket_iam_member.state.member == "serviceAccount:tofu-applier@your-project-id.iam.gserviceaccount.com"
+    )
+    error_message = "objectAdmin on the state bucket"
+  }
+  assert {
+    condition = (
+      google_kms_crypto_key_iam_member.state.crypto_key_id == "projects/your-project-id/locations/europe-west1/keyRings/r/cryptoKeys/k"
+      && google_kms_crypto_key_iam_member.state.role == "roles/cloudkms.cryptoKeyEncrypterDecrypter"
+    )
+    error_message = "encrypter/decrypter on the state key"
+  }
+  assert {
+    condition     = length(google_billing_account_iam_member.applier) == 1 && one([for m in google_billing_account_iam_member.applier : m.billing_account_id]) == "000000-000000-000000"
+    error_message = "billing role on the billing account"
+  }
+}
+
+run "empty_billing_roles_create_no_binding" {
+  command = plan
+
+  variables {
+    billing_roles = []
+  }
+
+  assert {
+    condition     = length(google_billing_account_iam_member.applier) == 0
+    error_message = "no billing binding"
+  }
+}
+
+run "root_rejects_other_values" {
+  command = plan
+
+  variables {
+    root = "dev"
+  }
+
+  expect_failures = [var.root]
+}
+
+run "sub_claim_prefix_rejects_environment_suffix" {
+  command = plan
+
+  variables {
+    sub_claim_prefix = "repo:example-owner@123/example.repo@456:environment:dev"
+  }
+
+  expect_failures = [var.sub_claim_prefix]
+}

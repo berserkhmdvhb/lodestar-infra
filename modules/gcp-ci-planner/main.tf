@@ -4,7 +4,7 @@ locals {
   # Two backslashes before each literal dot (a CEL string), as Google stores it and as gcp-github-wif writes it.
   repository_regex = replace(var.github_repository, ".", "\\\\.")
 
-  attribute_condition = "assertion.repository_owner_id=='${var.github_owner_id}' && assertion.repository_id=='${var.github_repo_id}' && assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^${local.repository_regex}/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')"
+  attribute_condition = "assertion.repository_owner_id=='${var.github_owner_id}' && assertion.repository_id=='${var.github_repo_id}' && assertion.event_name in ['pull_request', 'schedule', ${var.admits_apply ? "'push', " : ""}'workflow_dispatch'] && assertion.job_workflow_ref.matches('^${local.repository_regex}/\\\\.github/workflows/${var.admits_apply ? "((plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)|apply\\\\.yml@refs/heads/main)" : "(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)"}$')"
 
   # Read-only project roles. serviceUsageConsumer is for user_project_override: requests are billed to the project.
   project_roles = toset([

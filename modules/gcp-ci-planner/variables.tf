@@ -91,3 +91,9 @@ variable "provider_display_name" {
   description = "Display name of the planner OIDC provider."
   default     = "GitHub OIDC (infra CI)"
 }
+
+variable "admits_apply" {
+  type        = bool
+  description = "Also admit the push event and apply.yml on refs/heads/main (for the applier provider in the same pool). Pull request refs are never admitted for apply.yml."
+  default     = false
+}

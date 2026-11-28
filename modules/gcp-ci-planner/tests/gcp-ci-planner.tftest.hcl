@@ -166,3 +166,33 @@ run "repository_name_rejects_quote" {
 
   expect_failures = [var.github_repository]
 }
+
+run "admits_apply_false_is_the_default_condition" {
+  command = plan
+
+  variables {
+    admits_apply = false
+  }
+
+  assert {
+    condition     = !strcontains(google_iam_workload_identity_pool_provider.ci.attribute_condition, "push") && !strcontains(google_iam_workload_identity_pool_provider.ci.attribute_condition, "apply")
+    error_message = "no push and no apply.yml unless admits_apply"
+  }
+  assert {
+    condition     = output.pool_id == "github-infra"
+    error_message = "pool_id output"
+  }
+}
+
+run "admits_apply_true_adds_push_and_apply_on_main_only" {
+  command = plan
+
+  variables {
+    admits_apply = true
+  }
+
+  assert {
+    condition     = google_iam_workload_identity_pool_provider.ci.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.event_name in ['pull_request', 'schedule', 'push', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^example-owner/example\\\\.repo/\\\\.github/workflows/((plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)|apply\\\\.yml@refs/heads/main)$')"
+    error_message = "push and apply.yml on refs/heads/main only, never a pull request ref"
+  }
+}
