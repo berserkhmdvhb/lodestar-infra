@@ -9,6 +9,7 @@
 # Exit codes: 4 no plan, a symlinked plan, a malformed or wrong digest, or a plan that is not encrypted (tofu never
 # runs); 5 the apply or the verify plan failed; 6 the apply finished but the verify plan shows changes;
 # 0 applied, and the verify plan reports "No changes". 1 is a usage error or invalid CI_MASK_JSON.
+# A stale saved plan (OpenTofu's "Error: Saved plan is stale") exits 5 with "stale: re-run the workflow" first.
 # The plan is copied (never through a symlink) into a private temporary directory (mode 700), and only that copy is
 # hashed, checked and applied. All tofu output goes to a file there too. The directory, and the original plan file
 # once it is known to be a regular file, are deleted on every exit, signals included.
@@ -60,6 +61,7 @@ cp -P -- "$plan" "$copy"
 fail() {
   local e
   e="$(error_clauses <"$log" || true)"
+  if grep -qx 'Error: Saved plan is stale' <<<"$e"; then set -- "stale: re-run the workflow (the state changed after the plan; nothing was applied)"; fi
   echo "::error::$1; the full log is not published, only its error clauses follow"
   [[ -z "$e" ]] || printf '%s\n' "$e"
   {

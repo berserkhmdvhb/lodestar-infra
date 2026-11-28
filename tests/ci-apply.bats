@@ -3,7 +3,8 @@
 # The stub records its arguments (one per line, a blank line between calls) in $D/args and the mode of the
 # directory its output goes to in $D/mode. It prints SENTINEL-VALUE-DO-NOT-PRINT in a value line on stdout and in a
 # Warning block on stderr, so a lost `2>&1` shows up in every test (each one asserts an empty stderr).
-#   APPLY_FAIL   apply exits 1 with an API headline (email, IP, numeric id, resource path after the first ": "),
+#   APPLY_FAIL   stale: apply exits 1 with OpenTofu's boxed "Saved plan is stale" error; any other value:
+#                apply exits 1 with an API headline (email, IP, numeric id, resource path after the first ": "),
 #                an Error line naming TF_VAR_project_id, a boxed Error line with markdown, and detail
 #   VERIFY_CODE  exit code of the verify plan (default 0); 1 prints an Error line
 #   VERIFY_MODE  with code 2: addr (default; an update, a replace, a tainted replace and a refresh note),
@@ -24,6 +25,10 @@ stat -c %a "$(dirname "$(readlink /proc/$$/fd/1)")" >> "$STUB_DIR/mode"
 echo "  name = \"SENTINEL-VALUE-DO-NOT-PRINT\""
 printf '%s\n' '╷' '│ Warning: Deprecated attribute' '│ SENTINEL-VALUE-DO-NOT-PRINT' '╵' >&2
 if [[ " $* " == *" apply "* ]]; then
+  if [[ "${APPLY_FAIL:-}" == stale ]]; then
+    printf '%s\n' '╷' '│ Error: Saved plan is stale' '│' '│ The given plan file can no longer be applied because the state was changed' '╵'
+    exit 1
+  fi
   if [[ -n "${APPLY_FAIL:-}" ]]; then
     echo "Error: creating instance: googleapi: Error 403: denied on projects/SENTINEL-PATH/zones/z1/instances/i for SENTINEL-MAIL@example.invalid from 192.0.2.77, id 98765432109, forbidden"
     echo "Error: creating ${TF_VAR_project_id} failed"
@@ -146,6 +151,16 @@ clean_output() {
   run ! grep -q 'Apply:' "$S"
   run ! grep -qx plan "$D/args"
   clean_output
+  clean
+}
+
+@test "a stale saved plan exits 5 and says: stale, re-run the workflow" {
+  APPLY_FAIL=stale apply
+  [ "$status" -eq 5 ]
+  grep -q '^::error::stale: re-run the workflow' <<<"$output"
+  [ "$(head -n 1 "$S")" = "stale: re-run the workflow (the state changed after the plan; nothing was applied)" ]
+  grep -qxF 'Error: Saved plan is stale' "$S"
+  run ! grep -qx plan "$D/args"
   clean
 }
 

@@ -208,19 +208,13 @@ tfvars() { grep -E '^ +TF_VAR_[a-z_]+: ' <<<"$1" | sed 's/^ *//' | sort -u; }
   done
 }
 
-@test "apply.yml: the apply jobs never cancel a running apply, and apply-prod waits for apps" {
-  for r in apps prod; do
-    b="$(job "$A" "apply-${r}")"
-    grep -qx "      group: apply-${r}" <<<"$b"
-    grep -qx '      cancel-in-progress: false' <<<"$b"
-  done
-  run ! grep -q 'cancel-in-progress: true' "$ROOT/.github/workflows/$A"
-  grep -q 'newest wins' "$ROOT/.github/workflows/$A"
+@test "apply.yml: no concurrency group anywhere, and apply-prod waits for apps" {
+  run ! grep -qE '^ *(concurrency|cancel-in-progress):' "$ROOT/.github/workflows/$A"
   b="$(job "$A" apply-prod)"
   grep -qx '    needs: \[plan-apps, plan-prod, apply-apps\]' <<<"$b"
   i="$(job_if "$b")"
   grep -qF '!cancelled()' <<<"$i"
-  grep -qF "(needs.apply-apps.outputs.result == 'applied' || needs.apply-apps.result == 'skipped')" <<<"$i"
+  grep -qF "(needs.apply-apps.outputs.result == 'applied' || needs.apply-apps.outputs.result == 'superseded' || needs.apply-apps.result == 'skipped')" <<<"$i"
   grep -qF "(needs.plan-apps.result == 'success' || needs.plan-apps.result == 'skipped')" <<<"$i"
   grep -qF "needs.plan-prod.outputs.uploaded == 'true'" <<<"$i"
   run ! grep -qE 'always\(\)|failure' <<<"$i"
@@ -333,7 +327,7 @@ tfvars() { grep -E '^ +TF_VAR_[a-z_]+: ' <<<"$1" | sed 's/^ *//' | sort -u; }
     b="$(job "$A" "$j")"
     run ! grep -qE 'id-token|contents:|actions:|uses:|tofu|scripts/' <<<"$b"
   done
-  grep -q 'the state lock serialises applies, and OpenTofu rejects a stale saved plan' "$ROOT/.github/workflows/$A"
+  grep -q 'the state lock (-lock-timeout=5m) serialises applies, and' "$ROOT/.github/workflows/$A"
 }
 
 # usage: run_block <block> <step name>: the step's `run: |` script, unindented
@@ -379,9 +373,13 @@ run_block() { step "$1" "$2" | awk '/^        run: \|$/ {on=1; next} on' | sed '
     code="$(run_block "$b" "Record the apply result")"
     for c in success:applied failure:failed cancelled:failed skipped:not-run :not-run; do
       : > "$BATS_TEST_TMPDIR/o"
-      APPLY="${c%%:*}" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/o" bash -e -c "$code"
+      APPLY="${c%%:*}" SUPERSEDED=false GITHUB_OUTPUT="$BATS_TEST_TMPDIR/o" bash -e -c "$code"
       grep -qx "result=${c##*:}" "$BATS_TEST_TMPDIR/o"
     done
+    : > "$BATS_TEST_TMPDIR/o"
+    APPLY=skipped SUPERSEDED=true BY=abc1234 RUNNER_TEMP="$BATS_TEST_TMPDIR" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/o" bash -e -c "$code"
+    grep -qx 'result=superseded' "$BATS_TEST_TMPDIR/o"
+    grep -qx 'superseded by abc1234; that run applies it' "$BATS_TEST_TMPDIR/summary.md"
   done
 }
 
@@ -391,7 +389,7 @@ run_block() { step "$1" "$2" | awk '/^        run: \|$/ {on=1; next} on' | sed '
     grep -qF "always() && needs.apply-${r}.result != 'skipped'" <<<"$(job_if "$b")"
     grep -qx "        if: steps.decide.outputs.issue != 'none'" <<<"$(step "$b" "Open, update or close the apply issue")"
     code="$(run_block "$b" "Decide what to report")"
-    for c in "applied:success:close:applied and verified" "applied:cancelled:close:applied and verified" \
+    for c in "superseded:success:none:superseded" "applied:success:close:applied and verified" "applied:cancelled:close:applied and verified" \
       "failed:failure:open:apply failed" "failed:cancelled:open:apply failed" \
       "not-run:failure:none:the apply did not run" "not-run:cancelled:none:cancelled" \
       ":cancelled:none:cancelled" ":failure:none:rejected"; do
@@ -404,4 +402,23 @@ run_block() { step "$1" "$2" | awk '/^        run: \|$/ {on=1; next} on' | sed '
     APPLY=bogus JOB=success GITHUB_OUTPUT="$BATS_TEST_TMPDIR/o" run bash -e -c "$code"
     [ "$status" -ne 0 ]
   done
+}
+
+@test "apply.yml: each apply job checks for a later change to its root before anything else, and skips if superseded" {
+  for r in apps prod; do
+    b="$(job "$A" "apply-${r}")"
+    first="$(grep -m2 -E '^      - (name|uses):' <<<"$b")"
+    [ "$(head -n1 <<<"$first")" = "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1" ]
+    [ "$(tail -n1 <<<"$first")" = "      - name: Check that no later commit on main supersedes this apply" ]
+    grep -A3 -F 'uses: actions/checkout@' <<<"$b" | grep -qx '          fetch-depth: 0'
+    sc="$(step "$b" "Check that no later commit on main supersedes this apply")"
+    grep -qx '          git fetch --no-tags --quiet origin main' <<<"$sc"
+    grep -qx "          scripts/ci-superseded.sh ${r} \"\${SHA}\" FETCH_HEAD" <<<"$sc"
+    for n in "Check that the applier is configured" "Download the encrypted plan" "Install OpenTofu (the pinned release only)" \
+      "Init, apply and verify (summary only)"; do
+      grep -qx "        if: steps.superseded.outputs.superseded == 'false'" <<<"$(step "$b" "$n")"
+    done
+    grep -A1 -F 'uses: google-github-actions/auth@' <<<"$b" | grep -qx "        if: steps.superseded.outputs.superseded == 'false'"
+  done
+  grep -qx '      - ".github/workflows/plan.yml"' <<<"$(awk '/^on:/ {on=1; next} /^[a-z]/ {on=0} on' "$ROOT/.github/workflows/$A")"
 }
