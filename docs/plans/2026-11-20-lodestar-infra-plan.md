@@ -47,7 +47,7 @@
 | 2 | Cloudflare | L2.0 to L2.3 | L2.0 built (PR #7, 2026-11-27); the owner sets Cloudflare up by hand first, then L2.1 to L2.3 import it |
 | 3 | Environments, CI and docs | L3.1 to L3.3 | not started (largely superseded by L1.5 to L1.7 and phase 4) |
 | 4 | A separate production environment | L4.1 to L4.7 | L4.1 to L4.5 built and reviewed (PR #10, 2026-11-27); the owner applies after the Cloudflare setup; L4.6 and L4.7 after production is live |
-| 5 | CI applies (plan in CI, the owner approves, CI applies) | L5.1 onward | design drafted 2026-11-28: docs/designs/2026-11-28-ci-applies.md (builder check answered, 2 owner decisions, controller self-review); awaiting the owner's approval of the design, then the tasks; built while the owner sets up Cloudflare |
+| 5 | CI applies (plan in CI, the owner approves, CI applies) | L5.1 onward | L5.1 to L5.8 built and reviewed (2026-11-28, branch docs/ci-applies-design, not pushed); final review clean after 1 fix wave; L5.9 is the owner's rollout, after the merge |
 
 ### Task L0.1: Scaffold
 **Files:** `README.md` (purpose, layout, the apply workflow, links to the guides), `LICENSE` (Apache-2.0), `.gitignore`, `.pre-commit-config.yaml` (tofu fmt and validate, tflint, checkov, gitleaks), `tools/pins.tsv` and `scripts/tools.sh` (checksum-verified install into `.tools/bin` of tofu, tflint and checkov through `uv tool`), and a `Makefile` (`tools fmt validate lint test check`).
@@ -893,6 +893,8 @@ Per §5.12, from `docs/operations/ci-applies.md`:
 ### Phase 5 close
 A whole-branch review on the most capable model and its single fix wave, a CI-parity replay (`make check`, plus
 actionlint and zizmor), the plan ticked, then the push and PR on the owner's approval.
+
+**Executed (2026-11-28):** the whole-branch review of 187f15a..ff01495 on the most capable model found no Critical, 1 Important (the bootstrap reminder missed bootstrap-only modules) and 6 Minor. One fix wave, bed43e4, fixed them all; it also reorders the apply job so every script runs from the approved commit, and turns an empty allowed list into `hasOnly(['none'])` with a lint step in 2c. Its scoped re-review: all addressed. The controller's CI-parity replay in a fresh clone (credentials blocked): fmt, validate, tflint, checkov (115/0), test (261/261), shellcheck, secrets and actions all green. gitleaks is clean on 41 commits, the authorship is noreply only, and no owner value appears in added lines. Waiting for the owner's approval to push and open the PR.
 
 ## Carried from the setup-guide fixes (2026-11-25)
 
