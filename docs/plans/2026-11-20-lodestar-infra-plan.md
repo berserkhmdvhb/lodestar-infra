@@ -741,7 +741,7 @@ with mock providers.
 - bats: `tests/ci-plan-policy.bats` and `tests/ci-plan-encrypted.bats` (new), plus `tests/ci-plan.bats` (extended),
   with fixtures under `tests/fixtures/plans/`.
 
-- [ ] **Tests first.**
+- [x] **Tests first.**
   - **Each guard firing:** a `delete`; a replace; a privileged role granted; a `modules/gcp-github-wif` resource
     changed; `deletion_protection` going from true to false; an audit-config change; a custom-role change.
   - Each passes with its own `allow_*` and still fails without it, and a clean plan passes.
@@ -750,9 +750,11 @@ with mock providers.
   - The encrypted check refuses a plain zip and an empty file.
   - `ci-plan.sh` with `CI_PLAN_OUT` keeps the file. Without it, its behaviour is unchanged (the existing tests stay
     green).
-- [ ] **Implement,** then shellcheck. Detect "encrypted plan" by the OpenTofu 1.13.9 file shape. Record the detected
+- [x] **Implement,** then shellcheck. Detect "encrypted plan" by the OpenTofu 1.13.9 file shape. Record the detected
   marker and a fixture made by that version.
-- [ ] **Commit:** `feat(ci): keep the encrypted plan, check it, and guard the plan before approval`.
+- [x] **Commit:** `feat(ci): keep the encrypted plan, check it, and guard the plan before approval`.
+
+**Executed (2026-11-28):** 3c4464d..e939c06. `ci-plan.sh` keeps the encrypted plan (absolute paths) and writes its JSON. `ci-plan-encrypted.sh` accepts only the OpenTofu 1.13.9 encrypted shape (one JSON object with `encrypted_data`, `encryption_version` and `meta`), and its test plans are generated at test time, so plan files never enter Git. `ci-plan-policy.sh` runs four guards (destroy, privileged IAM narrowed to the grants IAM can't limit, identity, `deletion_protection`). One shared address sanitiser keeps `for_each` keys from injecting workflow commands or markdown: addresses go only to the summary in a fenced block, and the log gets counts. 1 ruling round and 1 fix round; 60 bats, and 186/186 in a fresh clone.
 
 ### Task L5.5: Apply-side script: apply the exact plan, verify, and keep logs clean
 **Files:** `scripts/ci-apply.sh` (new; usage `<plan-file> <expected-sha256> <summary-file>`; env `CI_PLAN_DIR`),
