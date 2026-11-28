@@ -32,8 +32,8 @@ declare -gA NONLITERAL=(
   ["modules/gcp-github-wif/main.tf|-|var.create_custom_connect_role ? \"projects/\${var.project_id}/roles/\${google_project_iam_custom_role.connect[0].role_id}\" : var.deployer_cluster_role"]="-"
   # the deployer, preview and drift grants: var.deployer_cluster_role
   ["modules/gcp-github-wif/main.tf|google_project_iam_member|local.cluster_role"]="@default:deployer_cluster_role"
-  # prod passes the custom connect role into those same gcp-github-wif grants
-  ["envs/prod/main.tf|-|module.connect_role.role_name"]='google_project_iam_member|projects/${project_id}/roles/gkeDnsConnect'
+  # prod passes the custom connect role (defined in bootstrap/prod) into those same gcp-github-wif grants
+  ["envs/prod/main.tf|-|\"projects/\${var.project_id}/roles/\${local.dns_connect_role_id}\""]='google_project_iam_member|projects/${project_id}/roles/gkeDnsConnect'
 )
 
 setup() {
@@ -125,7 +125,8 @@ granted() {
 
 @test "the tree walk finds the modules and never the planner" {
   run tree prod
-  [[ "$output" == *modules/gcp-gke-connect-role/main.tf* ]]
+  [[ "$output" == *modules/gcp-github-wif/main.tf* ]]
+  [[ "$output" != *gcp-gke-connect-role* ]]
   [[ "$output" == *modules/gcp-node-sa/variables.tf* ]]
   [[ "$output" != *gcp-ci-planner* ]]
 }

@@ -8,10 +8,6 @@ variables {
   billing_account      = "000000-000000-000000"
   state_bucket         = "your-unique-production-tofu-state-bucket"
   state_kms_key_id     = "projects/your-production-project-id/locations/europe-west1/keyRings/r/cryptoKeys/k"
-  ci_github_repository = "example-owner/example-infra-repo"
-  ci_github_owner_id   = "111111111"
-  ci_github_repo_id    = "333333333"
-  ci_sub_claim_prefix  = "repo:example-owner@111111111/example-infra-repo@333333333"
   services = {
     web = {
       service_name        = "your-service-name"
@@ -31,14 +27,6 @@ variables {
       deployer_account_id = "gh-deployer-site"
       secret_keys         = ["stats-pass", "api-key"]
     }
-  }
-}
-
-override_resource {
-  target = module.ci_planner.google_service_account.planner
-  values = {
-    name  = "projects/your-production-project-id/serviceAccounts/tofu-planner@your-production-project-id.iam.gserviceaccount.com"
-    email = "tofu-planner@your-production-project-id.iam.gserviceaccount.com"
   }
 }
 
@@ -105,10 +93,6 @@ run "outputs_map_onto_the_template_variables" {
     error_message = "one deployer per service"
   }
   assert {
-    condition     = output.CI_WIF_PROVIDER == "projects/123456789012/locations/global/workloadIdentityPools/github-infra/providers/lodestar-infra" && output.CI_SERVICE_ACCOUNT == "tofu-planner@your-production-project-id.iam.gserviceaccount.com"
-    error_message = "the planner identity outputs"
-  }
-  assert {
     condition     = output.CLOUDFLARED_TUNNEL_TOKEN_SECRET_ID == "cloudflared-tunnel-token"
     error_message = "the tunnel token secret id"
   }
@@ -130,10 +114,6 @@ run "two_services_two_pools_one_role" {
   assert {
     condition     = alltrue([for m in values(module.github_wif) : m.preview_workload_identity_provider == null && keys(m.drift_workload_identity_providers) == ["production"] && keys(m.deployer_emails) == ["production"]])
     error_message = "previews are off, drift is production only; production is the only environment"
-  }
-  assert {
-    condition     = module.connect_role.role_name == "projects/your-production-project-id/roles/gkeDnsConnect"
-    error_message = "the one custom role"
   }
   assert {
     condition     = module.github_wif["site"].deployer_cluster_roles == { production = "projects/your-production-project-id/roles/gkeDnsConnect" } && module.github_wif["web"].deployer_cluster_roles == { production = "projects/your-production-project-id/roles/gkeDnsConnect" }
@@ -205,22 +185,6 @@ run "drift_identity_per_service" {
   assert {
     condition     = alltrue([for m in values(module.github_wif) : m.drift_cluster_roles == { production = "projects/your-production-project-id/roles/gkeDnsConnect" }])
     error_message = "the drift reader holds only the custom connect role (get and connect)"
-  }
-}
-
-run "planner_uses_the_ci_inputs" {
-  command = plan
-
-  assert {
-    condition     = module.ci_planner.ci_attribute_condition == "assertion.repository_owner_id=='111111111' && assertion.repository_id=='333333333' && assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^example-owner/example-infra-repo/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')"
-    error_message = "planner condition from the ci_* inputs"
-  }
-  assert {
-    condition = module.ci_planner.ci_wif_members == sort([
-      "principal://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/github-infra/subject/repo:example-owner@111111111/example-infra-repo@333333333:pull_request",
-      "principal://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/github-infra/subject/repo:example-owner@111111111/example-infra-repo@333333333:ref:refs/heads/main",
-    ])
-    error_message = "planner members from the ci_* inputs"
   }
 }
 
@@ -330,12 +294,4 @@ run "mismatched_prefix_rejected" {
     }
   }
   expect_failures = [var.services]
-}
-
-run "mismatched_ci_prefix_rejected" {
-  command = plan
-  variables {
-    ci_sub_claim_prefix = "repo:example-owner@111111111/example-infra-repo@999"
-  }
-  expect_failures = [var.ci_sub_claim_prefix]
 }

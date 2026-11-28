@@ -98,27 +98,3 @@ variable "state_kms_key_id" {
   type        = string
   description = "Full id of the Cloud KMS key that encrypts state and plans (bootstrap/prod output kms_key_id)."
 }
-
-variable "ci_github_repository" {
-  type        = string
-  description = "This infrastructure repository as owner/repo (the CI planner identity is limited to it)."
-}
-
-variable "ci_github_owner_id" {
-  type        = string
-  description = "Numeric GitHub owner ID of this infrastructure repository (digits only)."
-}
-
-variable "ci_github_repo_id" {
-  type        = string
-  description = "Numeric ID of this infrastructure repository (digits only)."
-}
-
-variable "ci_sub_claim_prefix" {
-  type        = string
-  description = "This repository's immutable OIDC subject prefix: repo:<owner>@<owner_id>/<repo>@<repo_id>."
-  validation {
-    condition     = var.ci_sub_claim_prefix == try("repo:${split("/", var.ci_github_repository)[0]}@${var.ci_github_owner_id}/${split("/", var.ci_github_repository)[1]}@${var.ci_github_repo_id}", "")
-    error_message = "ci_sub_claim_prefix must be repo:<owner>@<owner_id>/<repo>@<repo_id>, built from ci_github_repository, ci_github_owner_id and ci_github_repo_id."
-  }
-}

@@ -56,7 +56,6 @@ has() { block "$1" | grep -qF -- "$2" || { echo "module $1 lacks: $2"; return 1;
   has gke_secrets_key 'key_name = "prod-secrets"'
   for s in 'enabled = true' 'currency_code = "EUR"' 'amount_units = "250"' 'threshold_percents = [0.5, 0.9, 1.0, 1.5]'; do has budget "$s"; done
   has platform_secrets '"cloudflared-tunnel-token" = { namespace = "cloudflared" }'
-  has ci_planner 'billing_account = var.billing_account'
 }
 
 @test "project APIs: the production set, no artifactregistry, no cloudkms" {
@@ -64,20 +63,26 @@ has() { block "$1" | grep -qF -- "$2" || { echo "module $1 lacks: $2"; return 1;
   [ "$(sed -n '/project_services = \[/,/^  \]/p' "$P/main.tf" | grep -c '\.googleapis\.com')" -eq 8 ]
 }
 
-@test "deploy identity: one call per service, production only, one custom role created once outside the services" {
+@test "deploy identity: one call per service, production only, holding the one custom role bootstrap/prod defines" {
   for s in 'for_each = var.services' 'environments = ["production"]' 'allowed_environment = "production"' 'enable_previews = false' 'enable_drift = true' 'drift_environments = ["production"]' 'drift_account_ids = { production = "gh-drift-${each.key}" }' \
     'pool_id = "gh-${each.key}"' 'deployer_account_ids = { production = each.value.deployer_account_id }' \
     'github_repository = each.value.github_repository' 'github_owner_id = each.value.github_owner_id' \
     'github_repo_id = each.value.github_repo_id' 'sub_claim_prefix = each.value.sub_claim_prefix' \
-    'create_custom_connect_role = false' 'deployer_cluster_role = module.connect_role.role_name'; do has github_wif "$s"; done
-  has connect_role 'source = "../../modules/gcp-gke-connect-role"'
+    'create_custom_connect_role = false' 'deployer_cluster_role = "projects/${var.project_id}/roles/${local.dns_connect_role_id}"'; do has github_wif "$s"; done
   [ "$(grep -c 'create_custom_connect_role' "$P/main.tf")" -eq 1 ]
   run ! grep -nE 'primary|local\.others|local\.connect_role' "$P/main.tf"
 }
 
-@test "planner: the ci_* inputs, in the right slots" {
-  for s in 'github_repository = var.ci_github_repository' 'github_owner_id = var.ci_github_owner_id' 'github_repo_id = var.ci_github_repo_id' \
-    'sub_claim_prefix = var.ci_sub_claim_prefix' 'state_bucket = var.state_bucket' 'state_kms_key_id = var.state_kms_key_id'; do has ci_planner "$s"; done
+@test "no CI identity and no custom role definition here: both live in bootstrap/prod" {
+  run ! grep -nE '^module "(ci_planner|connect_role)"|gcp-ci-planner|gcp-gke-connect-role' "$P/main.tf"
+  run ! grep -nE 'CI_WIF_PROVIDER|CI_SERVICE_ACCOUNT|ci_planner' "$P/outputs.tf"
+  run ! grep -n 'variable "ci_' "$P/variables.tf"
+  grep -qE '^module "connect_role" \{' "$ROOT/bootstrap/prod/ci.tf"
+  grep -qE '^module "ci_planner" \{' "$ROOT/bootstrap/prod/ci.tf"
+  # the role id has one source: the module's role_id, which the local here must equal
+  id="$(sed -nE 's/^ *role_id *= *"([A-Za-z0-9_.]+)"$/\1/p' "$ROOT/modules/gcp-gke-connect-role/main.tf")"
+  [ -n "$id" ]
+  grep -qxF "  dns_connect_role_id = \"$id\"" "$P/main.tf"
 }
 
 @test "the connect role module has exactly the permissions gcp-github-wif creates itself" {
@@ -109,7 +114,7 @@ has() { block "$1" | grep -qF -- "$2" || { echo "module $1 lacks: $2"; return 1;
   # the secrets key's agent grant waits for the container API (module.project enables it), and the cluster waits for the grant
   has gke_secrets_key 'depends_on = [module.project]'
   grep -B1 -A3 'depends_on = \[google_kms_crypto_key_iam_member.gke_agent\]' "$ROOT/modules/gcp-gke-secrets-key/outputs.tf" >/dev/null
-  [ "$(grep -c '^module "' "$P/main.tf")" -eq 11 ]
+  [ "$(grep -c '^module "' "$P/main.tf")" -eq 9 ]
 }
 
 @test "no apps identifier, name or network range anywhere in the root" {
@@ -119,7 +124,7 @@ has() { block "$1" | grep -qF -- "$2" || { echo "module $1 lacks: $2"; return 1;
 
 @test "no principal, forbidden role or IAM resource in the root; the called modules grant no owner, editor or admin role" {
   run ! grep -nE '^resource|serviceAccount:|user:|group:|allUsers|allAuthenticatedUsers' "$P/main.tf"
-  run ! grep -n 'roles/' "$P/main.tf"
+  run ! grep -nE '(^|[^/])roles/' "$P/main.tf" # a predefined role; the custom role's full name is projects/<p>/roles/<id>
   for m in gcp-project gcp-network gcp-node-sa gcp-gke gcp-gke-secrets-key gcp-gke-connect-role gcp-github-wif gcp-secrets gcp-platform-secret gcp-ci-planner gcp-budget; do
     run ! grep -nE 'roles/(owner|editor)|roles/[A-Za-z.]*[aA]dmin|\.admin\b' "$ROOT/modules/$m"/*.tf
   done

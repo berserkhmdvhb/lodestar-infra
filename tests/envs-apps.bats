@@ -60,3 +60,12 @@ bad_ids() {
 @test "no import block touches the platform secrets (the tunnel token container and grant are new)" {
   run ! grep -n "platform_secrets" "$IMPORTS"
 }
+
+@test "the planner left: no ci_planner call, no CI outputs or inputs, and a removed block that forgets it" {
+  A="$ROOT/envs/apps"
+  run ! grep -nE '^module "ci_planner"|gcp-ci-planner' "$A/main.tf"
+  run ! grep -nE 'CI_WIF_PROVIDER|CI_SERVICE_ACCOUNT|ci_planner' "$A/outputs.tf"
+  run ! grep -n 'variable "ci_' "$A/variables.tf"
+  b="$(awk '/^removed \{/ {f=1} f {print} f && /^}/ {exit}' "$A/main.tf" | tr -d ' \n')"
+  [ "$b" = 'removed{from=module.ci_plannerlifecycle{destroy=false}}' ]
+}
