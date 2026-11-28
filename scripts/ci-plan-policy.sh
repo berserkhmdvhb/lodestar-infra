@@ -30,7 +30,8 @@
 # A role that is unknown at plan time counts as privileged and is printed as "(unknown role)".
 # Only addresses, actions and role names from the list are written, never an attribute value; every line goes
 # through redact() (scripts/lib-redact.sh). If the JSON can't be read, a fixed message is printed and it exits 1.
-# Env: ALLOW_DESTROY (destroy, deletion-protection), ALLOW_PRIVILEGED_IAM, ALLOW_IDENTITY_CHANGE: true|false.
+# Env: CI_MASK_JSON (mask_json in scripts/lib-redact.sh: its leaves are masked in this step and redacted from every
+# line), ALLOW_DESTROY (destroy, deletion-protection), ALLOW_PRIVILEGED_IAM, ALLOW_IDENTITY_CHANGE: true|false.
 # Exits 3 when a hit isn't allowed, 0 otherwise. Each allow_* set to true is printed in the summary.
 set -Eeuo pipefail
 
@@ -39,6 +40,7 @@ summary="${2:?usage: ci-plan-policy.sh <plan-json> <summary-file>}"
 here="$(dirname "${BASH_SOURCE[0]}")"
 # shellcheck source-path=SCRIPTDIR source=lib-redact.sh
 . "$here/lib-redact.sh"
+mask_json
 
 for v in ALLOW_DESTROY ALLOW_PRIVILEGED_IAM ALLOW_IDENTITY_CHANGE; do
   case "${!v:-false}" in true | false) ;; *) echo "::error::${v} must be true or false"; exit 1 ;; esac

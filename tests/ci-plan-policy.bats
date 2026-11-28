@@ -272,3 +272,16 @@ one_change() {
   run "$SCRIPT" "$FX/clean.json"
   [ "$status" -ne 0 ]
 }
+
+@test "a service leaf is masked in this step and redacted from a policy address" {
+  sed 's/\\"apps\\"/\\"leafsecret-apps\\"/g' "$FX/identity.json" > "$BATS_TEST_TMPDIR/leaf.json"
+  grep -q leafsecret-apps "$BATS_TEST_TMPDIR/leaf.json"
+  TF_VAR_services='{"apps":{"github_repository":"acme/leafsecret-apps"}}' CI_MASK_JSON=TF_VAR_services \
+    run --separate-stderr "$SCRIPT" "$BATS_TEST_TMPDIR/leaf.json" "$S"
+  [ "$status" -eq 3 ]
+  [ -z "$stderr" ]
+  grep -qxF '::add-mask::leafsecret-apps' <<<"$output"
+  run ! grep -v '^::add-mask::' <<<"$(grep leafsecret <<<"$output")"
+  grep -qF 'module.github_wif["***"]' "$S"
+  run ! grep -q leafsecret "$S"
+}

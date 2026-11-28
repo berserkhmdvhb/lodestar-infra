@@ -7,6 +7,7 @@
 #               leaf: the Error line names every leaf of the fake services JSON
 #               sa: the Error line names REDACT_SA; nested: it names TF_VAR_nested, which contains the project id)
 #               show writes its plan text and Error line to STDERR, as the real tofu does
+#               api: a Google API headline with a resource path, an email, an IP and a numeric id after its first ": "
 #   TOFU_CODE   exit code of plan (default 2)
 #   TOFU_EMPTY  show answers a plan with no resource changes
 # Without -no-color the stub colours its error lines, so a missing flag shows up as an escape character.
@@ -35,6 +36,10 @@ if [[ "$args" == *" plan "* ]]; then
   if [[ "${TOFU_FAIL:-}" == leaf ]]; then err "denied for acme-SENTINEL/shop-SENTINEL, owner 424242 and prefix repo:acme-SENTINEL@424242/shop-SENTINEL@777"; exit 1; fi
   if [[ "${TOFU_FAIL:-}" == sa ]]; then err "denied for ${REDACT_SA}"; exit 1; fi
   if [[ "${TOFU_FAIL:-}" == nested ]]; then err "see ${TF_VAR_nested}"; exit 1; fi
+  if [[ "${TOFU_FAIL:-}" == api ]]; then
+    err "reading bucket: googleapi: Error 404: projects/SENTINEL-PATH/buckets/b not found for SENTINEL-MAIL@example.invalid at 192.0.2.77, id 98765432109"
+    exit 1
+  fi
   if [[ "${TOFU_FAIL:-}" == long ]]; then
     pad="$(printf 'x%.0s' $(seq 1 300))"
     err "${pad} ${TF_VAR_project_id} ${pad}"
@@ -145,6 +150,14 @@ STUB
   TOFU_FAIL=show run "$SCRIPT" "$D/summary.md"
   out="$output"
   grep -qF 'Error: show failed' <<<"$out"
+}
+
+@test "an API headline prints only its clause and its Error code" {
+  TOFU_FAIL=api run --separate-stderr "$SCRIPT" "$D/summary.md"
+  [ "$status" -eq 1 ]
+  [ -z "$stderr" ]
+  [ "$(grep -v '^::' <<<"$output")" = "Error: reading bucket (Error 404)" ]
+  for v in SENTINEL example.invalid 192.0.2.77 98765432109 projects/; do run ! grep -qF "$v" <<<"$output"; done
 }
 
 @test "REDACT_SA is replaced in an error line" {

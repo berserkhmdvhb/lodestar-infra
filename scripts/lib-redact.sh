@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Sourced by scripts/ci-plan.sh and scripts/ci-plan-policy.sh.
+# Sourced by scripts/ci-plan.sh, scripts/ci-plan-policy.sh and scripts/ci-apply.sh.
 #
 # SAFE_ADDR_JQ: a jq def both scripts prepend to their program. `safe_addr` makes an address safe for the public
 # summary: every TF_VAR_* value (except region and zone) and every REDACT_* value becomes ***, longest first, and
@@ -34,4 +34,38 @@ redact() {
       }
       print line
     }'
+}
+#
+# mask_json: CI_MASK_JSON names environment variables (space-separated) that hold JSON, such as TF_VAR_services.
+# Every string and number leaf in them, and the owner and the repo of every leaf shaped <owner>/<repo> (and the
+# escaped forms of a dotted one), is registered with ::add-mask:: and exported as REDACT_LEAF_<n> for redact() and
+# safe_addr. ::add-mask:: lasts only for its job, so every job that prints anything calls this before tofu runs.
+# The value is read from the environment and never echoed; a parse failure prints no value and exits 1.
+mask_json() {
+  local name leaf out n=0
+  for name in ${CI_MASK_JSON:-}; do
+    out="$(printenv "$name" | jq -r '
+      [.. | scalars | select(type == "string" or type == "number") | tostring | split("\n")[] | select(length > 0)] as $l
+      | ($l + [$l[] | select(test("^[^/]+/[^/]+$")) | split("/")[]]) as $m
+      | ($m + [$m[] | select(contains(".")) | (gsub("\\."; "\\."), gsub("\\."; "\\\\."))]) | unique | .[]' 2>/dev/null)" ||
+      { echo "::error::${name} is not valid JSON"; exit 1; }
+    while IFS= read -r leaf; do
+      [[ -n "$leaf" ]] || continue
+      echo "::add-mask::${leaf}"
+      n=$((n + 1))
+      export "REDACT_LEAF_${n}=${leaf}"
+    done <<<"$out"
+  done
+}
+#
+# error_clauses: a tofu log on stdin; prints at most 20 lines "Error: <clause>[ (Error NNN)]", one per line that
+# starts with "Error: " (or "│ Error: "). The clause is the headline up to its first ": ", so the API detail after it
+# (resource paths, numeric ids, IPs, emails) never prints; an "Error NNN" code anywhere in the line is kept. The line
+# goes through redact() first, and every character outside safe_addr's set plus space, comma, parentheses, * and '
+# becomes ?, so no backtick, `#`, `<`, `>` or `&` survives into a fenced block.
+error_clauses() {
+  redact | sed -nE 's/^(│ )?Error: //p' | head -n 20 | jq -Rr '
+    ([capture("Error (?<c>[0-9]{3})").c][0]) as $c
+    | "Error: " + (split(": ")[0] | gsub("[^A-Za-z0-9_.:/\"\\[\\]=@+, ()*'"'"'-]"; "?"))
+      + (if $c then " (Error \($c))" else "" end)'
 }
