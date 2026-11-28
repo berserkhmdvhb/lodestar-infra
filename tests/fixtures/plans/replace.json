@@ -1,0 +1,50 @@
+{
+ "format_version": "1.2",
+ "configuration": {
+  "root_module": {
+   "module_calls": {
+    "github_wif": {
+     "source": "../../modules/gcp-github-wif"
+    },
+    "gke": {
+     "source": "../../modules/gcp-gke"
+    },
+    "outer": {
+     "source": "./inner",
+     "module": {
+      "module_calls": {
+       "wif": {
+        "source": "../../modules/gcp-github-wif"
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "resource_changes": [
+  {
+   "address": "google_compute_network.n",
+   "type": "google_compute_network",
+   "change": {
+    "actions": [
+     "delete",
+     "create"
+    ],
+    "before": {
+     "name": "SENTINEL-VALUE-DO-NOT-PRINT",
+     "labels": {
+      "k": "SENTINEL-VALUE-DO-NOT-PRINT"
+     }
+    },
+    "after": {
+     "name": "SENTINEL-VALUE-DO-NOT-PRINT",
+     "labels": {
+      "k": "SENTINEL-VALUE-DO-NOT-PRINT"
+     }
+    },
+    "after_unknown": {}
+   }
+  }
+ ]
+}

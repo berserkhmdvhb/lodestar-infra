@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# The policy guards on a plan, before approval (design 5.4).
+#
+# Usage: scripts/ci-plan-policy.sh <plan-json> <summary-file>
+#
+# Reads `tofu show -json` with jq and appends one line per hit to the summary (and stdout):
+#   - <guard>: `<address>` (<actions>[, <role name>])
+# Guards:
+#   destroy              any delete, including the delete half of a replace;
+#   deletion-protection  deletion_protection going from true to false;
+#   privileged-iam       an IAM member, binding or policy (any scope) created, changed or deleted with a role in
+#                        scripts/ci-privileged-roles.txt; a project-level roles/secretmanager.secretAccessor grant
+#                        without a condition; any change to the types in PRIVILEGED_TYPES below (audit config,
+#                        custom roles, Principal Access Boundary, and docs/operations/ci-applier-roles.md
+#                        "Not enforced by IAM");
+#   identity             any change under a modules/gcp-github-wif call (and, defensively, gcp-ci-planner and
+#                        gcp-ci-applier).
+# A role that is unknown at plan time counts as privileged and is printed as "(unknown role)".
+# Only addresses, actions and role names from the list are printed, never an attribute value; every line goes
+# through redact() (scripts/lib-redact.sh). If the JSON can't be read, a fixed message is printed and it exits 1.
+# Env: ALLOW_DESTROY (destroy, deletion-protection), ALLOW_PRIVILEGED_IAM, ALLOW_IDENTITY_CHANGE: true|false.
+# Exits 3 when a hit isn't allowed, 0 otherwise. Each allow_* set to true is printed in the summary.
+set -Eeuo pipefail
+
+json="${1:?usage: ci-plan-policy.sh <plan-json> <summary-file>}"
+summary="${2:?usage: ci-plan-policy.sh <plan-json> <summary-file>}"
+here="$(dirname "${BASH_SOURCE[0]}")"
+# shellcheck source-path=SCRIPTDIR source=lib-redact.sh
+. "$here/lib-redact.sh"
+
+for v in ALLOW_DESTROY ALLOW_PRIVILEGED_IAM ALLOW_IDENTITY_CHANGE; do
+  case "${!v:-false}" in true | false) ;; *) echo "::error::${v} must be true or false"; exit 1 ;; esac
+done
+
+hits="$(jq -r --rawfile roles "$here/ci-privileged-roles.txt" '
+  def strip: gsub("\\[(\"([^\"\\\\]|\\\\.)*\"|[0-9]+)\\]"; "");
+  def calls($p): to_entries[] | ($p + "module." + .key) as $m
+    | (if (.value.source // "" | test("(^|/)modules/gcp-(github-wif|ci-planner|ci-applier)/?$")) then $m else empty end),
+      (.value.module.module_calls // {} | calls($m + "."));
+  ($roles | split("\n") | map(select(length > 0))) as $priv
+  | [(.configuration.root_module.module_calls // {}) | calls("")] as $wif
+  | [
+      "google_project_iam_audit_config", "google_project_iam_custom_role", "google_organization_iam_custom_role",
+      "google_iam_principal_access_boundary_policy", "google_iam_projects_policy_binding",
+      "google_iam_folders_policy_binding", "google_iam_organizations_policy_binding",
+      "google_service_account", "google_service_account_iam_member", "google_service_account_iam_binding",
+      "google_service_account_iam_policy", "google_iam_workload_identity_pool",
+      "google_iam_workload_identity_pool_provider", "google_project_service", "google_billing_budget",
+      "google_kms_key_handle"
+    ] as $types
+  | (.resource_changes // [])[]
+  | select(.change.actions | . != ["no-op"] and . != ["read"])
+  | .address as $addr | .type as $t | (.change.actions | join(", ")) as $a
+  | (.change.before // {}) as $b | (.change.after // {}) as $f | (.change.after_unknown // {}) as $u
+  | ($t | test("^google_.+_iam_policy$")) as $pol
+  | def pdata: .policy_data | if type == "string" then (fromjson? // "bad") else null end;
+    ($b | pdata) as $pb | ($f | pdata) as $pf
+  | [
+      (if (.change.actions | index("delete")) then ["destroy"] else empty end),
+      (if $b.deletion_protection == true and $f.deletion_protection == false then ["deletion-protection"] else empty end),
+      ((.module_address // "" | strip) as $ma | if any($wif[]; $ma == . or ($ma | startswith(. + "."))) then ["identity"] else empty end),
+      (if ($types | index($t)) then ["privileged-iam"] else empty end),
+      (if ($t | test("^google_.+_iam_(member|binding|policy)$")) then
+        ( [ if $pol then ($pb, $pf | if . == "bad" then "(unknown role)" else (.bindings[]?.role) end)
+            else ($b.role, $f.role) end, if ($u.role == true or $u.policy_data == true) then "(unknown role)" else empty end ]
+          | map(strings | select(. == "(unknown role)" or (. as $r | $priv | index($r))))
+          | unique[] | ["privileged-iam", .] ),
+        ( if ($t == "google_project_iam_member" or $t == "google_project_iam_binding")
+              and $f.role == "roles/secretmanager.secretAccessor" and (($f.condition // []) | length) == 0
+            then ["privileged-iam", "roles/secretmanager.secretAccessor without a condition"]
+          elif $t == "google_project_iam_policy" and ($pf | type) == "object"
+              and any($pf.bindings[]?; .role == "roles/secretmanager.secretAccessor" and ((.condition // {}) | length) == 0)
+            then ["privileged-iam", "roles/secretmanager.secretAccessor without a condition"]
+          else empty end )
+       else empty end)
+    ] | unique[]
+  | "\(.[0])\t- \(.[0]): `\($addr)` (\($a)\(if .[1] then ", " + .[1] else "" end))"
+' "$json" 2>/dev/null)" || { echo "::error::the plan JSON could not be read by the policy check; nothing of it is printed"; exit 1; }
+
+block=0
+while IFS=$'\t' read -r guard _; do
+  case "$guard" in
+    destroy | deletion-protection) allow="${ALLOW_DESTROY:-false}" ;;
+    privileged-iam) allow="${ALLOW_PRIVILEGED_IAM:-false}" ;;
+    identity) allow="${ALLOW_IDENTITY_CHANGE:-false}" ;;
+    *) continue ;;
+  esac
+  [[ "$allow" == true ]] || block=1
+done <<<"$hits"
+
+{
+  for v in ALLOW_DESTROY ALLOW_PRIVILEGED_IAM ALLOW_IDENTITY_CHANGE; do
+    if [[ "${!v:-false}" == true ]]; then echo "- \`${v,,}\` used"; fi
+  done
+  if [[ -n "$hits" ]]; then cut -f2- <<<"$hits"; fi
+} | redact | tee -a "$summary"
+
+if [[ "$block" -eq 1 ]]; then
+  echo "::error::the plan hits a policy guard that no allow_* input allows; see the summary"
+  exit 3
+fi

@@ -1,0 +1,46 @@
+{
+ "format_version": "1.2",
+ "configuration": {
+  "root_module": {
+   "module_calls": {
+    "github_wif": {
+     "source": "../../modules/gcp-github-wif"
+    },
+    "gke": {
+     "source": "../../modules/gcp-gke"
+    },
+    "outer": {
+     "source": "./inner",
+     "module": {
+      "module_calls": {
+       "wif": {
+        "source": "../../modules/gcp-github-wif"
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "resource_changes": [
+  {
+   "address": "module.github_wif[\"apps\"].google_project_iam_member.viewer",
+   "type": "google_project_iam_member",
+   "change": {
+    "actions": [
+     "update"
+    ],
+    "before": {
+     "role": "roles/container.clusterViewer",
+     "member": "SENTINEL-VALUE-DO-NOT-PRINT"
+    },
+    "after": {
+     "role": "roles/container.clusterViewer",
+     "member": "SENTINEL-VALUE-DO-NOT-PRINT2"
+    },
+    "after_unknown": {}
+   },
+   "module_address": "module.github_wif[\"apps\"]"
+  }
+ ]
+}

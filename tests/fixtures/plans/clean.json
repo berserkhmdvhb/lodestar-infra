@@ -1,0 +1,140 @@
+{
+ "format_version": "1.2",
+ "configuration": {
+  "root_module": {
+   "module_calls": {
+    "github_wif": {
+     "source": "../../modules/gcp-github-wif"
+    },
+    "gke": {
+     "source": "../../modules/gcp-gke"
+    },
+    "outer": {
+     "source": "./inner",
+     "module": {
+      "module_calls": {
+       "wif": {
+        "source": "../../modules/gcp-github-wif"
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "resource_changes": [
+  {
+   "address": "module.gke.google_container_cluster.this",
+   "type": "google_container_cluster",
+   "change": {
+    "actions": [
+     "update"
+    ],
+    "before": {
+     "deletion_protection": true,
+     "name": "SENTINEL-VALUE-DO-NOT-PRINT"
+    },
+    "after": {
+     "deletion_protection": true,
+     "name": "SENTINEL-VALUE-DO-NOT-PRINT"
+    },
+    "after_unknown": {}
+   },
+   "module_address": "module.gke"
+  },
+  {
+   "address": "terraform_data.x",
+   "type": "terraform_data",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "name": "SENTINEL-VALUE-DO-NOT-PRINT",
+     "labels": {
+      "k": "SENTINEL-VALUE-DO-NOT-PRINT"
+     }
+    },
+    "after_unknown": {}
+   }
+  },
+  {
+   "address": "google_project_iam_member.log",
+   "type": "google_project_iam_member",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "role": "roles/logging.logWriter",
+     "member": "serviceAccount:SENTINEL-VALUE-DO-NOT-PRINT",
+     "condition": []
+    },
+    "after_unknown": {}
+   }
+  },
+  {
+   "address": "google_project_iam_member.sa",
+   "type": "google_project_iam_member",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "role": "roles/secretmanager.secretAccessor",
+     "member": "serviceAccount:SENTINEL-VALUE-DO-NOT-PRINT",
+     "condition": [
+      {
+       "expression": "SENTINEL-VALUE-DO-NOT-PRINT",
+       "title": "SENTINEL-VALUE-DO-NOT-PRINT"
+      }
+     ]
+    },
+    "after_unknown": {}
+   }
+  },
+  {
+   "address": "module.github_wif.google_service_account.deployer",
+   "type": "google_service_account",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "before": {
+     "name": "SENTINEL-VALUE-DO-NOT-PRINT",
+     "labels": {
+      "k": "SENTINEL-VALUE-DO-NOT-PRINT"
+     }
+    },
+    "after": {
+     "name": "SENTINEL-VALUE-DO-NOT-PRINT",
+     "labels": {
+      "k": "SENTINEL-VALUE-DO-NOT-PRINT"
+     }
+    },
+    "after_unknown": {}
+   },
+   "module_address": "module.github_wif"
+  },
+  {
+   "address": "data.google_project.p",
+   "type": "google_project",
+   "change": {
+    "actions": [
+     "read"
+    ],
+    "before": null,
+    "after": {
+     "name": "SENTINEL-VALUE-DO-NOT-PRINT",
+     "labels": {
+      "k": "SENTINEL-VALUE-DO-NOT-PRINT"
+     }
+    },
+    "after_unknown": {}
+   }
+  }
+ ]
+}

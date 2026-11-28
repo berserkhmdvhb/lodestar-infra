@@ -229,3 +229,13 @@ JSON
   grep -qxF '::add-mask::my\.repo' <<<"$output"
   grep -qxF '::add-mask::my\\.repo' <<<"$output"
 }
+
+@test "with CI_PLAN_OUT and CI_PLAN_JSON the plan file and its JSON are kept there" {
+  CI_PLAN_OUT="$D/kept.tfplan" CI_PLAN_JSON="$D/kept.json" run "$SCRIPT" "$D/summary.md"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$D/kept.tfplan")" = opaque ]
+  jq -e '.resource_changes | length == 6' "$D/kept.json"
+  [ "$(sed -n 1p "$D/summary.md")" = "Plan: 1 to add, 1 to change, 1 to destroy, 1 to replace." ]
+  [ -z "$(find "$D" -maxdepth 1 -name 'ci-plan.*')" ]
+  run ! grep -q SENTINEL <<<"$output"
+}
