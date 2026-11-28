@@ -48,8 +48,8 @@ variable "sub_claim_prefix" {
   description = "This repository's immutable OIDC subject prefix: repo:<owner>@<owner_id>/<repo>@<repo_id>. Never include a suffix."
 
   validation {
-    condition     = startswith(var.sub_claim_prefix, "repo:") && !endswith(var.sub_claim_prefix, ":") && !strcontains(var.sub_claim_prefix, ":environment")
-    error_message = "sub_claim_prefix must start with \"repo:\", not end with \":\" and not contain \":environment\"."
+    condition     = can(regex("^[A-Za-z0-9@:/._-]+$", var.sub_claim_prefix)) && startswith(var.sub_claim_prefix, "repo:") && !endswith(var.sub_claim_prefix, ":") && !strcontains(var.sub_claim_prefix, ":environment")
+    error_message = "sub_claim_prefix must start with \"repo:\", use only letters, digits and @ : / . _ -, not end with \":\" and not contain \":environment\"."
   }
 }
 
@@ -122,6 +122,16 @@ variable "grantable_roles" {
   validation {
     condition     = length(var.grantable_roles) > 0 || length(var.iam_admin_roles) == 0
     error_message = "grantable_roles must not be empty when iam_admin_roles is not."
+  }
+
+  validation {
+    condition     = length(setintersection(toset(var.grantable_roles), toset(var.iam_admin_roles))) == 0
+    error_message = "grantable_roles must not contain a role in iam_admin_roles."
+  }
+
+  validation {
+    condition     = !anytrue([for r in var.grantable_roles : can(regex("^roles/(iam|resourcemanager)\\..*[Aa]dmin$", r))])
+    error_message = "grantable_roles must not contain an IAM or resource manager admin role."
   }
 }
 

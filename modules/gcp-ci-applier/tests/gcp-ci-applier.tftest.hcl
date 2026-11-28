@@ -1,5 +1,11 @@
 # Mock-provider tests: no credentials, no API calls.
 mock_provider "google" {
+  mock_resource "google_iam_workload_identity_pool" {
+    defaults = {
+      name = "projects/123456789/locations/global/workloadIdentityPools/github-infra-apply"
+    }
+  }
+
   mock_resource "google_service_account" {
     defaults = {
       name  = "projects/your-project-id/serviceAccounts/tofu-applier@your-project-id.iam.gserviceaccount.com"
@@ -309,4 +315,36 @@ run "pool_id_rejects_bad_value" {
   }
 
   expect_failures = [var.pool_id]
+}
+
+run "sub_claim_prefix_rejects_quote" {
+  command = plan
+
+  variables {
+    sub_claim_prefix = "repo:example-owner@123/exa'mple@456"
+  }
+
+  expect_failures = [var.sub_claim_prefix]
+}
+
+run "grantable_roles_reject_iam_admin_class_roles" {
+  command = plan
+
+  variables {
+    grantable_roles = ["roles/iam.securityAdmin"]
+  }
+
+  expect_failures = [var.grantable_roles]
+}
+
+run "grantable_roles_reject_overlap_with_iam_admin_roles" {
+  command = plan
+
+  variables {
+    iam_admin_roles = ["roles/container.admin"]
+    grantable_roles = ["roles/viewer", "roles/container.admin"]
+    project_roles   = ["roles/compute.networkAdmin"]
+  }
+
+  expect_failures = [var.grantable_roles]
 }

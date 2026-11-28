@@ -200,3 +200,13 @@ run "admits_apply_true_is_two_exact_clauses_and_pins_the_subject" {
     error_message = "schedule must not be admitted for apply.yml"
   }
 }
+
+run "sub_claim_prefix_rejects_quote" {
+  command = plan
+
+  variables {
+    sub_claim_prefix = "repo:example-owner@123/exa'mple@456"
+  }
+
+  expect_failures = [var.sub_claim_prefix]
+}

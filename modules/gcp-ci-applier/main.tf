@@ -1,6 +1,6 @@
 locals {
   provider_id = coalesce(var.provider_id, "lodestar-infra-apply-${var.root}")
-  pool_name   = "projects/${var.project_number}/locations/global/workloadIdentityPools/${var.pool_id}"
+  pool_name   = google_iam_workload_identity_pool.applier.name
 
   # Two backslashes before each literal dot (a CEL string), as Google stores it and as gcp-ci-planner writes it.
   repository_regex = replace(var.github_repository, ".", "\\\\.")
