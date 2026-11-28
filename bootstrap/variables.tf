@@ -85,3 +85,56 @@ variable "noncurrent_days" {
     error_message = "noncurrent_days must be positive."
   }
 }
+
+variable "project_number" {
+  type        = string
+  description = "Numeric project number (digits only); it appears in the CI principal member strings."
+}
+
+variable "billing_account" {
+  type        = string
+  description = "Billing account ID (XXXXXX-XXXXXX-XXXXXX); the planner reads it, the applier manages the budget on it."
+}
+
+variable "ci_github_repository" {
+  type        = string
+  description = "This infrastructure repository as owner/repo (the CI identities are limited to it)."
+}
+
+variable "ci_github_owner_id" {
+  type        = string
+  description = "Numeric GitHub owner ID of this infrastructure repository (digits only)."
+}
+
+variable "ci_github_repo_id" {
+  type        = string
+  description = "Numeric ID of this infrastructure repository (digits only)."
+}
+
+variable "ci_sub_claim_prefix" {
+  type        = string
+  description = "This repository's immutable OIDC subject prefix: repo:<owner>@<owner_id>/<repo>@<repo_id>."
+
+  validation {
+    condition     = var.ci_sub_claim_prefix == try("repo:${split("/", var.ci_github_repository)[0]}@${var.ci_github_owner_id}/${split("/", var.ci_github_repository)[1]}@${var.ci_github_repo_id}", "")
+    error_message = "ci_sub_claim_prefix must be repo:<owner>@<owner_id>/<repo>@<repo_id>, built from ci_github_repository, ci_github_owner_id and ci_github_repo_id."
+  }
+}
+
+variable "enable_applier" {
+  type        = bool
+  description = "Create the CI applier (its own pool, service account and conditioned grants)."
+  default     = false
+}
+
+variable "planner_admits_apply" {
+  type        = bool
+  description = "Extend the planner's provider condition to admit apply.yml on main (an in-place update)."
+  default     = false
+}
+
+variable "import_ci_planner" {
+  type        = bool
+  description = "Import the existing planner (true for the apps project, whose planner envs/apps created). False only for a project without a planner, and in the mock tests. False on the apps project fails closed: the creates conflict with the live objects, and any create under module.ci_planner is a stop."
+  default     = true
+}

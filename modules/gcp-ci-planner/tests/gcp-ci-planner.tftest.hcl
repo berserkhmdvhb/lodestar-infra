@@ -166,3 +166,47 @@ run "repository_name_rejects_quote" {
 
   expect_failures = [var.github_repository]
 }
+
+run "admits_apply_false_is_the_default_condition" {
+  command = plan
+
+  variables {
+    admits_apply = false
+  }
+
+  assert {
+    condition     = google_iam_workload_identity_pool_provider.ci.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^example-owner/example\\\\.repo/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')"
+    error_message = "admits_apply = false keeps today's condition byte for byte"
+  }
+}
+
+run "admits_apply_true_is_two_exact_clauses_and_pins_the_subject" {
+  command = plan
+
+  variables {
+    admits_apply = true
+  }
+
+  assert {
+    condition     = google_iam_workload_identity_pool_provider.ci.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.sub in ['repo:example-owner@123/example.repo@456:pull_request', 'repo:example-owner@123/example.repo@456:ref:refs/heads/main'] && ((assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^example-owner/example\\\\.repo/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')) || (assertion.event_name in ['push', 'workflow_dispatch'] && assertion.job_workflow_ref == 'example-owner/example.repo/.github/workflows/apply.yml@refs/heads/main'))"
+    error_message = "exact condition: plan|drift clause as today, apply.yml on main only with push or workflow_dispatch, subject pinned"
+  }
+  assert {
+    condition     = !strcontains(split(" || ", google_iam_workload_identity_pool_provider.ci.attribute_condition)[0], "'push'")
+    error_message = "push must not be admitted for plan.yml or drift.yml"
+  }
+  assert {
+    condition     = !strcontains(split(" || ", google_iam_workload_identity_pool_provider.ci.attribute_condition)[1], "'schedule'")
+    error_message = "schedule must not be admitted for apply.yml"
+  }
+}
+
+run "sub_claim_prefix_rejects_quote" {
+  command = plan
+
+  variables {
+    sub_claim_prefix = "repo:example-owner@123/exa'mple@456"
+  }
+
+  expect_failures = [var.sub_claim_prefix]
+}

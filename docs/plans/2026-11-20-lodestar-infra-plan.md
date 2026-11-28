@@ -22,6 +22,7 @@
   - the import apply, which writes state only.
 
   The owner's no-change `tofu plan` is the acceptance test of phase 1.
+- **CI applies non-bootstrap roots after the owner's approval; the agent still never applies.** (Phase 5, 2026-11-28.)
 - **Provider and tool versions:** pinned. `.terraform.lock.hcl` is committed for every root, with hashes for `linux_amd64` and `darwin_arm64`.
 - **Never in Git:** `*.tfstate*`, `*.tfvars`, `.terraform/`, plan files, tokens, account IDs and project numbers. `*.tfvars.example` files carry placeholders only.
 - **Security defaults are the guides' settings, or stricter:**
@@ -46,6 +47,7 @@
 | 2 | Cloudflare | L2.0 to L2.3 | L2.0 built (PR #7, 2026-11-27); the owner sets Cloudflare up by hand first, then L2.1 to L2.3 import it |
 | 3 | Environments, CI and docs | L3.1 to L3.3 | not started (largely superseded by L1.5 to L1.7 and phase 4) |
 | 4 | A separate production environment | L4.1 to L4.7 | L4.1 to L4.5 built and reviewed (PR #10, 2026-11-27); the owner applies after the Cloudflare setup; L4.6 and L4.7 after production is live |
+| 5 | CI applies (plan in CI, the owner approves, CI applies) | L5.1 onward | L5.1 to L5.8 built and reviewed (2026-11-28, branch docs/ci-applies-design, not pushed); final review clean after 1 fix wave; L5.9 is the owner's rollout, after the merge |
 
 ### Task L0.1: Scaffold
 **Files:** `README.md` (purpose, layout, the apply workflow, links to the guides), `LICENSE` (Apache-2.0), `.gitignore`, `.pre-commit-config.yaml` (tofu fmt and validate, tflint, checkov, gitleaks), `tools/pins.tsv` and `scripts/tools.sh` (checksum-verified install into `.tools/bin` of tofu, tflint and checkov through `uv tool`), and a `Makefile` (`tools fmt validate lint test check`).
@@ -466,6 +468,433 @@ Also cover drift detection, which runs as `tofu plan` on a schedule once credent
 - Built in an isolated worktree.
 - The opus review found 3 Important runbook gaps (the hand-made pre-check, production's RBAC name, the part-4 pointer); one fix round addressed all 9 items, and the re-review is clean.
 - The docs-preservation test now checks old blocks are a subset of new.
+
+**Executed (2026-11-28):**
+- **PR #12:** squash-merged by the owner as 187f15a, after PR #13 and an update-branch. Its CI plan for `envs/apps`
+  showed 8 to add, 0 to change, 0 to destroy, the expected 8 resources.
+- **The owner's apply, following `docs/operations/github-identity.md` §6.8:**
+  - the pre-check found nothing;
+  - the local plan matched CI's;
+  - the apply added 8, and the verify plan reported `No changes`.
+- **Not done yet:** the `drift-dev` and `drift-qa` GitHub environments. That §6.8 block needs each environment's
+  `EDGE_DOMAIN`, which the Cloudflare setup sets (template guide §9.3), so it runs after that. `DRIFT_ENABLED`
+  stays off until the first deploy.
+- **Docs gaps found in §6.8** while running it, to fix with the Phase 5 docs work:
+  - why the plan file is deleted;
+  - a read-only check of the environments' variable names afterwards;
+  - how to undo;
+  - a direct pointer to the env file's variables;
+  - a note on the `remove_default_node_pool` deprecation warning that the verify plan prints.
+
+### Task L4.9: A bare `make` lists the commands (added 2026-11-28, owner)
+- [x] `.DEFAULT_GOAL := help`, plus a `help` target with one aligned row per target. `make check` stays the gate.
+- [x] bats: the default goal is checked by a dry run (`make -n`), so a regression can't recurse into the gates. A
+  drift guard ties every `.PHONY` target to a help row.
+
+**Executed (2026-11-28):** PR #13, squash-merged by the owner as 484e47a. Review plus 1 fix round; bats 130 ok and a
+full `make check` passed offline. CI: 5/5 green.
+
+## Phase 5: CI applies (added 2026-11-28, owner-approved design)
+
+> **For agentic workers:** use superpowers:subagent-driven-development (chosen by the owner) to implement this phase
+> task by task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** a merge to `main` plans the changed env root in CI. The owner approves that exact encrypted plan in GitHub,
+and CI applies it. A manual run can dry-run any root.
+
+**Architecture:**
+- **New workflow `apply.yml`:** plan jobs run as the read-only planner; apply jobs run as a new `tofu-applier` behind
+  the GitHub environments `infra-apply-<root>`.
+- **Every CI identity moves into the manual bootstrap roots:** the planner, from `envs/*`, and the new applier. The
+  applier's IAM-admin grants carry a `modifiedGrantsByRole` condition.
+- **Plans are already KMS-encrypted** by the enforced `plan` block. They travel as a 2-day artifact with a SHA-256
+  check.
+
+**Tech stack:** OpenTofu 1.13.9 (`tools/pins.tsv`), the google provider, GitHub Actions, bash, jq, bats, `tofu test`
+with mock providers.
+
+**Spec:** [`docs/designs/2026-11-28-ci-applies.md`](../designs/2026-11-28-ci-applies.md) (approved by the owner on
+2026-11-28). Read it before any task. Its sections are cited as §5.x below.
+
+**Global constraints (in addition to this plan's own):**
+- **The agent never applies and uses no cloud credentials.** Every bootstrap and env apply in L5.9 is the owner's.
+- **No OpenTofu output in a public log:** neither plan nor apply detail. Only redacted counts, addresses, actions and
+  role names. The plan JSON and apply output live in runner files and are deleted.
+- **No path from a PR, a fork, another workflow or another branch to the applier** (§2 anti-goals). Each WIF
+  condition and subject is pinned in `tofu test`.
+- **The applier never holds Owner or Editor,** and can grant only the roles on the allowed list.
+- **Actions pinned by SHA; `permissions` minimal per job;** actionlint and zizmor clean.
+- **Workflow and script names:** `.github/workflows/apply.yml`; environments `infra-apply-apps` and `infra-apply-prod`;
+  the repository variable `APPLY_ENABLED`; the dispatch inputs `root`, `mode` (`plan`|`apply`), `allow_destroy`,
+  `allow_privileged_iam` and `allow_identity_change`.
+
+**Review focus** (the failure modes most likely to bite; each has its test in the owning task):
+1. **A change touching both roots, where apps has no changes:** `apply-apps` is skipped, and `apply-prod` must still
+   run. Test in L5.6.
+2. **A policy or apply error must not print a value.** The error path redacts too, tested with a fixture holding a
+   sentinel value. Tests in L5.4 and L5.5.
+3. **Re-running an apply job after a successful apply** (the artifact deleted) must fail clearly with "no plan:
+   re-run the workflow". Never a partial action. Test in L5.5.
+4. **An `infra-apply-<root>` environment missing its secrets** fails before authentication, with a named message.
+   Test in L5.6.
+5. **A dispatch with `mode=plan`** never uploads and never requests approval, even with `APPLY_ENABLED=true`. Test in
+   L5.6.
+
+### Task L5.1: The applier module, and the planner admitting `apply.yml`
+**Files:**
+- `modules/gcp-ci-applier/` (new: `main.tf`, `variables.tf`, `outputs.tf`, `versions.tf`, a README, and
+  `tests/gcp-ci-applier.tftest.hcl`);
+- `modules/gcp-ci-planner/main.tf` and `variables.tf`, and its tests.
+
+**Interfaces, produced:**
+- **`gcp-ci-applier` inputs:**
+  - `project_id`, `project_number`, `github_repository`, `github_owner_id`, `github_repo_id`, `sub_claim_prefix`;
+  - `pool_id`: the applier's **own** pool, which the module creates, default `github-infra-apply`. It's never the
+    planner's pool (design §5.7, amended after review).
+  - `root` (`apps`|`prod`; the environment is `infra-apply-<root>`);
+  - `project_roles` (list), `iam_admin_roles` (list: the roles that get the condition), `grantable_roles` (list:
+    the condition's allowed list);
+  - `state_bucket`, `state_kms_key_id`;
+  - `billing_account` and `billing_roles` (list, may be empty);
+  - `provider_id` (default `lodestar-infra-apply-<root>`).
+- **`gcp-ci-applier` outputs:** `applier_workload_identity_provider`, `applier_service_account`,
+  `applier_attribute_condition`.
+- **`gcp-ci-planner`:** a new bool input `admits_apply` (default `false`). When true, the condition becomes
+  `ids && sub in [<prefix>:pull_request, <prefix>:ref:refs/heads/main] && (<today's event and workflow clause> ||
+  (event in ['push','workflow_dispatch'] && job_workflow_ref == …/apply.yml@refs/heads/main))`. When false, it's
+  today's condition byte for byte. No new output.
+
+- [x] **Tests first** (mock providers, `command = plan`), in `gcp-ci-applier.tftest.hcl`:
+  - **The exact condition:** owner and repo id; `event_name in ['push', 'workflow_dispatch']`; `job_workflow_ref` exactly
+    `^<repo-regex>/\.github/workflows/apply\.yml@refs/heads/main$`, with the repository name's dots escaped.
+  - **The WIU member:** exactly one, `principal://…/subject/<sub_claim_prefix>:environment:infra-apply-<root>`.
+  - **No forbidden role anywhere:** no `roles/owner` or `roles/editor` in any binding.
+  - **Every `iam_admin_roles` binding** carries a condition whose expression contains
+    `modifiedGrantsByRole` and `hasOnly(` with exactly `grantable_roles`. Every other binding has none.
+  - **The state grants:** `roles/storage.objectAdmin` on the bucket and `roles/cloudkms.cryptoKeyEncrypterDecrypter`
+    on the key.
+  - **`root` validation:** anything other than `apps` or `prod` is rejected, and so is `sub_claim_prefix` with an
+    environment suffix, as the planner's test does.
+- [x] **Extend `gcp-ci-planner.tftest.hcl`:**
+  - `admits_apply = false` gives exactly today's condition string;
+  - `true` admits `push` and `apply.yml` on `refs/heads/main` only, never a PR ref.
+- [x] **Implement both modules** to pass. `make test` is green, and `tofu fmt` / `tflint` / `checkov` are clean
+  (`make check`).
+- [x] **Commit:** `feat(ci-identity): an applier module, and the planner admitting apply.yml on main`.
+
+**Executed (2026-11-28):** b659a8a..a33de0c. The applier module and the planner's `admits_apply`. The review found a pool-scoped principal issue (C1): the applier now has its own pool `github-infra-apply`. The planner pins its subjects and uses two exact clauses; role, prefix and grantable-role validations added. 3 fix rounds, all findings addressed; applier tests 26, planner 11, `make check` green.
+
+### Task L5.2: The applier's roles, derived and kept in sync
+**Files:**
+- `docs/operations/ci-applier-roles.md` (new): one table per root, of resource type → narrowest predefined role →
+  why. Plus the list of resource types whose IAM endpoints honour `modifiedGrantsByRole`, each with its Google source.
+- `modules/gcp-ci-applier/roles/apps.json` and `prod.json` (new): the single source of each root's role lists. L5.3's
+  bootstrap roots read them with `jsondecode(file(...))`, and this task's test reads them too.
+- `tests/applier-roles.bats` (new).
+
+**Interfaces:**
+- **Produced:** `modules/gcp-ci-applier/roles/<root>.json`, holding `{"project_roles": [...], "iam_admin_roles":
+  [...], "grantable_roles": [...], "billing_roles": [...], "resource_conditions": {"<role>": "<CEL>"}}`.
+  - Values may hold the placeholders `${project_id}` and `${region}` (and any other bootstrap variable the doc
+    names); the bootstrap roots substitute them with `replace()`. Nothing project-specific is committed.
+- **Produced, in `gcp-ci-applier`:** a new input `resource_conditions` (map(string), default `{}`; every key must be
+  in `project_roles` or `iam_admin_roles`, validated). A role's binding gets `(<resource CEL>)`, and for an
+  `iam_admin_roles` binding it's ANDed with the `modifiedGrantsByRole` clause.
+
+**Rulings (2026-11-28, from the builder's NEEDS_CONTEXT):**
+- **The state backend is never reachable through a role.** The goal behind the old `roles/cloudkms.*` exclusion was
+  that CI can't destroy, disable or re-permission the state key or bucket. A role-name ban doesn't achieve that.
+  - Every applier role that can act on Cloud KMS or Cloud Storage at project level carries a resource-name
+    condition that admits only the root's own resources. For KMS: the location (for `keyRings.create`) and the GKE
+    secrets key ring, never the state key ring.
+  - Its only state access is the module's two state grants.
+  - With that in place, `roles/cloudkms.cryptoKeyEncrypterDecrypter` is allowed in `grantable_roles`. The root
+    grants it to the GKE service agent on the GKE secrets key.
+- **Check each admin role for the same reach.** For every admin role, record in the doc whether it can reach the
+  CI identities, the state backend or audit settings. Where Google supports a resource-name condition for that
+  service, add one. Where it doesn't, list the role in the doc's "not enforced by IAM" section and in L5.4's
+  privileged guard.
+  - Cite Google's "Resource attributes for IAM Conditions" page per service, and the `modifiedGrantsByRole` support
+    per resource type.
+- **The custom role** in prod goes in as `projects/${project_id}/roles/gkeDnsConnect`.
+- **Role extraction** reads variable defaults too (`roles/container.clusterViewer` is granted only through one).
+- **`google_project_iam_audit_config` and custom-role changes** aren't limited by `modifiedGrantsByRole`. They go in
+  the doc's "not enforced by IAM" section and L5.4's guard.
+
+**Rulings, round 2 (2026-11-28, from the builder's concerns on effc712):**
+- **One allowed list per IAM-admin binding, not one shared list.** `grantable_roles` becomes
+  `map(list(string))`, keyed by the `iam_admin_roles` entry. Each binding's `hasOnly` names only the roles the
+  roots grant through the resource types that role administers, so:
+  - the project-level IAM admin can never grant `roles/iam.workloadIdentityUser` or
+    `roles/cloudkms.cryptoKeyEncrypterDecrypter` project-wide (that would reach every service account, and the
+    state key);
+  - **its list excludes** `roles/iam.workloadIdentityUser`, `roles/iam.serviceAccountUser`,
+    `roles/iam.serviceAccountTokenCreator`, `roles/iam.serviceAccountKeyAdmin`, `roles/cloudkms.*`,
+    `roles/storage.*`, and every `roles/secretmanager.*` role except `roles/secretmanager.secretAccessor` (a
+    module validation). If a root grants one of these at project level, stop with NEEDS_CONTEXT;
+  - **`roles/secretmanager.secretAccessor` is allowed** (round-3 ruling). The roots grant it at project level with
+    a secret-name `startsWith` condition, the workload-identity pattern for the app's secrets. Secret Manager
+    isn't the state backend or a CI identity.
+    - The applier can already reach the roots' secrets through its Secret Manager and GKE admin roles, so the grant
+      adds no reach there.
+    - The residual risk is a compromised applier granting it unconditioned, project-wide, to reach secrets the
+      roots don't manage. L5.4's privileged guard fires on any project-level `secretAccessor` grant without a
+      condition, and the doc lists the risk.
+    - Per-secret grants are recorded as an owner follow-up;
+  - each list has at most 10 roles, Google's `hasOnly` limit (a module validation).
+- **The sync test** checks each list against the roles granted through that admin role's resource types (a
+  commented map from resource type to admin role in the test), and still fails on any unmapped type.
+- **The prod custom role's definition moves to `bootstrap/prod`** (L5.3), so prod's applier holds no
+  `roles/iam.roleAdmin`. Being able to both edit a role and grant it is a full escalation. `gkeDnsConnect` stays in
+  the project-level list.
+- **Accepted, documented risks** in the doc's "not enforced by IAM" section, each with what still controls it (the
+  approval, the L5.4 guards, the audit logs):
+  - service-account-level IAM can't be resource-scoped;
+  - neither can Service Usage or Billing;
+  - `cloudkms.keyHandles.*` in two admin roles (Autokey, which can't reach the state ring);
+  - the KMS location-name format (it fails closed).
+- **Open issue for the owner:** a detection control for the CI identities' IAM, e.g. a scheduled read-only check of
+  `bootstrap/`'s state.
+
+- [x] **Derive** each root's resource types from its module tree (`envs/<root>/*.tf` and every module it calls,
+  excluding `modules/gcp-ci-planner`), and map each to the narrowest predefined role.
+  - `grantable_roles` is exactly the set of roles granted under that tree.
+  - Record every role's reason in the doc. No `roles/owner`, `roles/editor` or `*Admin` role outside
+    `iam_admin_roles` without a reason.
+- [x] **Extend `gcp-ci-applier`** with `resource_conditions`, tests first:
+  - an exact expression for a project role;
+  - an exact expression for an IAM-admin role (both clauses);
+  - an unknown key rejected.
+- [x] **`tests/applier-roles.bats`** (tests first):
+  - each JSON parses and has the five keys;
+  - `grantable_roles` equals the roles found under that root's module tree: `roles/…` literals in `role =` lines,
+    role lists and variable defaults, plus an explicit, commented map from each non-literal role reference (e.g.
+    `module.connect_role.role_name`) to its JSON form. An unmapped non-literal reference fails the test. The test
+    names the missing or extra role;
+  - none of the lists contains `roles/owner` or `roles/editor`;
+  - `grantable_roles` excludes `roles/storage.admin`, `roles/storage.objectAdmin`, `roles/cloudkms.admin` and
+    `roles/iam.*Admin`;
+  - if any `roles/cloudkms.*` or `roles/storage.*` admin role is in `project_roles` or `iam_admin_roles`, it has a
+    `resource_conditions` entry, and that entry never names the state key ring or bucket variables;
+  - with the test fixtures, no placeholder is left unsubstituted after the bootstrap's `replace()` chain. That
+    check lives in L5.3's bootstrap test; here, assert that only known placeholders appear.
+- [x] **Commit:** `feat(ci-identity): the applier's roles per root, resource-scoped, derived and tested`.
+
+**Executed (2026-11-28):** af728ad..b0fda07. Three builder stops, each ruled (above): KMS reached by resource, not role name; one allowed list per IAM-admin binding; the conditioned project-level `secretAccessor` allowed. The review verified every Google-doc claim. 2 fix rounds: the sync test keys on resource type (9 mutations caught), and resource conditions pass an allowlist (a CEL `//` comment breakout closed). Module tests 49, bats 10, `make check` green. Open for the owner: a detection control for the CI identities' IAM; per-secret grants.
+
+### Task L5.3: The bootstrap roots hold every CI identity
+**Files:**
+- `bootstrap/ci.tf` and `bootstrap/prod/ci.tf` (new): the planner module call with `import` blocks, and the applier
+  call;
+- `bootstrap/variables.tf` and `bootstrap/prod/variables.tf`: the planner's inputs, plus two flags;
+- the outputs and `terraform.tfvars.example` files;
+- the bootstrap tests;
+- `envs/apps/main.tf` and `envs/prod/main.tf` (the planner call removed), their outputs, and their tests;
+- `tests/state-moves.bats`.
+
+**Interfaces:**
+- **Consumes:** L5.1's modules, and L5.2's `roles/<root>.json` via `jsondecode(file(...))`.
+- **Produced:** bootstrap variables `enable_applier` (bool, default `false`) and `planner_admits_apply` (bool, default
+  `false`), so the owner applies L5.9's steps one change at a time. New bootstrap outputs `ci_*` (the planner's,
+  moved) and `applier_*`.
+
+- [x] **The planner, moved, without destroying it.**
+  - Bootstrap calls `modules/gcp-ci-planner` with the same inputs as today. The state bucket and key come from
+    `module.state`'s outputs; the rest become bootstrap variables, with placeholders in `terraform.tfvars.example`.
+  - It has one `import` block per resource **instance**, so each per-role binding gets its own. Their ids are built
+    from variables, never literals.
+  - The env roots drop the call and the planner's outputs.
+  - **Verify on OpenTofu 1.13.9** that a `removed` block forgets without destroying. If it can't, use no `removed`
+    block, and L5.8's runbook gives `tofu state rm` instead. Record which in the commit body.
+- [x] **The applier:** `module "applier"` with `count = var.enable_applier ? 1 : 0`, its roles from
+  `roles/<root>.json`, and its own pool (the module's default `github-infra-apply`).
+- [x] **The prod custom role moves to `bootstrap/prod`** (the L5.2 round-2 ruling).
+  - The `modules/gcp-gke-connect-role` call leaves `envs/prod`.
+  - `envs/prod` builds the role's full name from `var.project_id` and the role id.
+  - If production state already exists, the move uses the same import-and-release path as the planner. Otherwise
+    it's a plain create in `bootstrap/prod`. The builder checks the plan's L4 Executed notes to tell which, and
+    the runbook covers both.
+- [x] **Tests** (tests first, mock providers):
+  - With both flags `false`, the bootstrap plan has the planner's resource instances, no applier and today's planner
+    condition.
+  - With `planner_admits_apply = true`, the condition admits `apply.yml`.
+  - With `enable_applier = true`, the applier exists.
+  - The env roots' tests assert no `ci_planner` module and no planner outputs.
+  - `state-moves.bats` asserts the import block addresses match the module's resource addresses one to one.
+- [x] **Commit:** `feat(bootstrap): every CI identity in the bootstrap roots; the applier behind a flag`.
+
+**Executed (2026-11-28):** 3b91c19..ea51af4. `bootstrap/` imports the apps planner (12 import blocks, ids from variables; `import_ci_planner`, default true, gates them because mock-provider tests panic on imports). `envs/apps` forgets it with `removed { destroy = false }`, proven a forget on OpenTofu 1.13.9 offline. `bootstrap/prod` creates the prod planner and the custom role (prod isn't built). The applier sits behind `enable_applier`. Review: no destroy path, and the 9 import-id formats were verified. 1 fix round: quota project in the bootstrap providers, the prod token-exchange APIs, the 2a count corrected to 1 state-only change. 16 `tofu test` roots and 145 bats green. One read-only API call slipped through in an experiment (owner told; credentials now blocked in every brief).
+
+### Task L5.4: Plan-side scripts: keep the encrypted plan, check it, and the policy guards
+**Files:**
+- `scripts/ci-plan.sh`: when the optional env `CI_PLAN_OUT` is set, the encrypted plan file is kept there and
+  `tofu show -json` goes to `CI_PLAN_JSON`. Its default behaviour is unchanged.
+- `scripts/ci-plan-encrypted.sh` (new; usage `<plan-file>`): exits 0 only for an OpenTofu encrypted plan, and 1 for
+  a plain plan zip or anything else.
+- `scripts/ci-plan-policy.sh` (new; usage `<plan-json> <summary-file>`):
+  - env inputs: `ALLOW_DESTROY`, `ALLOW_PRIVILEGED_IAM`, `ALLOW_IDENTITY_CHANGE` (`true`|`false`);
+  - exits 0 to pass and 3 for a guard hit;
+  - appends one line per hit to the summary.
+- `scripts/ci-privileged-roles.txt` (new): the privileged roles from §5.4, one per line, plus each role L5.2's doc
+  lists as "not enforced by IAM".
+- The privileged guard also fires on any change to `google_project_iam_audit_config`, to
+  `google_project_iam_custom_role`, or to the resource types in L5.2's "not enforced by IAM" list.
+- bats: `tests/ci-plan-policy.bats` and `tests/ci-plan-encrypted.bats` (new), plus `tests/ci-plan.bats` (extended),
+  with fixtures under `tests/fixtures/plans/`.
+
+- [x] **Tests first.**
+  - **Each guard firing:** a `delete`; a replace; a privileged role granted; a `modules/gcp-github-wif` resource
+    changed; `deletion_protection` going from true to false; an audit-config change; a custom-role change.
+  - Each passes with its own `allow_*` and still fails without it, and a clean plan passes.
+  - **Output contains only addresses, actions and role names:** a fixture with a sentinel value in an attribute must
+    never echo it, even when jq errors (Review focus 2).
+  - The encrypted check refuses a plain zip and an empty file.
+  - `ci-plan.sh` with `CI_PLAN_OUT` keeps the file. Without it, its behaviour is unchanged (the existing tests stay
+    green).
+- [x] **Implement,** then shellcheck. Detect "encrypted plan" by the OpenTofu 1.13.9 file shape. Record the detected
+  marker and a fixture made by that version.
+- [x] **Commit:** `feat(ci): keep the encrypted plan, check it, and guard the plan before approval`.
+
+**Executed (2026-11-28):** 3c4464d..e939c06. `ci-plan.sh` keeps the encrypted plan (absolute paths) and writes its JSON. `ci-plan-encrypted.sh` accepts only the OpenTofu 1.13.9 encrypted shape (one JSON object with `encrypted_data`, `encryption_version` and `meta`), and its test plans are generated at test time, so plan files never enter Git. `ci-plan-policy.sh` runs four guards (destroy, privileged IAM narrowed to the grants IAM can't limit, identity, `deletion_protection`). One shared address sanitiser keeps `for_each` keys from injecting workflow commands or markdown: addresses go only to the summary in a fenced block, and the log gets counts. 1 ruling round and 1 fix round; 60 bats, and 186/186 in a fresh clone.
+
+### Task L5.5: Apply-side script: apply the exact plan, verify, and keep logs clean
+**Files:** `scripts/ci-apply.sh` (new; usage `<plan-file> <expected-sha256> <summary-file>`; env `CI_PLAN_DIR`),
+`tests/ci-apply.bats` (new), and fixtures.
+
+**Interfaces, produced:** exit codes:
+
+| Code | Meaning |
+|---|---|
+| 0 | applied, and the verify plan reported "No changes" |
+| 4 | missing or wrong digest, nothing done |
+| 5 | apply failed |
+| 6 | the apply left changes |
+
+- [x] **Tests first** (a stub `tofu` on PATH):
+  - a digest mismatch exits 4 and never calls `tofu apply`;
+  - a missing plan file exits 4 with "no plan: re-run the workflow" (Review focus 3);
+  - a successful apply plus verify exit code 0 gives exit 0 and a summary of counts and addresses;
+  - a verify exit code 2 gives exit 6;
+  - an apply failure gives exit 5, and only a redacted `Error:` line is printed;
+  - a sentinel value in the stub's output never reaches stdout, stderr or the summary;
+  - the output file is deleted on every path.
+- [x] **Implement,** reusing `ci-plan.sh`'s `redact()` (move it to `scripts/lib-redact.sh` if both need it), then
+  shellcheck.
+- [x] **Commit:** `feat(ci): apply the approved plan, verify it, and keep the log value-free`.
+
+**Executed (2026-11-28):** e798672..8923c86. `ci-apply.sh` refuses a missing plan, a symlink, a bad digest or an unencrypted plan before tofu runs. It applies a private copy (the TOCTOU gap closed), runs the verify plan, and deletes every file on every path. Service leaves are masked inside the job (`mask_json` shared, and also called by the policy step). Only the clause before the first `": "` of an error line is printed, through a shared helper that `ci-plan.sh` uses too. 1 fix round; 15 bats, and 203/203 in a fresh clone. Parked for the final review: an error headline with no `": "` is printed whole, through `redact()`.
+
+### Task L5.6: The `apply.yml` workflow
+**Files:**
+- `.github/workflows/apply.yml` (new);
+- `tests/workflows.bats` (extended; the "no environment" and "no reusable workflow" assertions are scoped to
+  `plan.yml` and `drift.yml`);
+- `.github/zizmor.yml` if needed.
+
+**Ruling:** the `TF_VAR_*` mapping stays inline in each workflow, so it isn't shared through an action.
+- A composite action can't read `secrets`, and the repo deliberately keeps `plan.yml` and `drift.yml` free of reusable
+  workflows.
+- A test keeps the three copies identical instead.
+
+**Interfaces:**
+- **Consumes:** L5.4 and L5.5's scripts and exit codes; the bootstrap outputs, as secrets:
+  - repository secrets `GCP_CI_WIF_PROVIDER` / `GCP_CI_SA`, and `TF_PROD_CI_*` (unchanged);
+  - environment secrets `APPLY_WIF_PROVIDER` and `APPLY_SA` on each `infra-apply-<root>`.
+
+- [x] **Tests first** (`tests/workflows.bats`), asserting:
+  - **Triggers:** `push` to `main` with root paths, and `workflow_dispatch` with the 5 inputs (defaults `mode: plan`,
+    the `allow_*` false). No `pull_request`.
+  - **Gates:** every apply job has `environment: infra-apply-<root>`, and the `allow_*` inputs are read only on
+    dispatch.
+  - **Concurrency:** group `apply-<root>` with `cancel-in-progress: false` on the apply jobs.
+  - **Order:** `apply-prod` needs `apply-apps`, with an `if:` that runs it when apps succeeded or was skipped (Review
+    focus 1).
+  - **`APPLY_ENABLED` is three-state:**
+    - unset: every job skips, with a notice;
+    - `plan`: merges and dispatches plan and summarise only;
+    - `true`: the full flow.
+  - **No upload when:** `mode=plan`, `APPLY_ENABLED` isn't `true`, or the plan has no changes (Review focus 5).
+  - **The `TF_VAR_*` env keys** for each root are identical in `plan.yml`, `drift.yml` and `apply.yml`.
+  - **The configured gate** checks `APPLY_WIF_PROVIDER` and `APPLY_SA` before auth, naming the missing one (Review
+    focus 4).
+  - **Permissions:** `actions: write` only on the apply jobs; `pull-requests: write` and `issues: write` only on the
+    jobs that comment and open issues.
+  - **Timeouts:** plan 15, apply 90.
+  - **The bootstrap reminder job,** for `bootstrap/**` changes.
+- [x] **Implement.** Artifact `tfplan-<root>-<run_id>`, `retention-days: 2`; digest as a job output; artifact deleted
+  after a successful apply.
+  - On a push, the merged PR (the commit's associated PR) gets the comment.
+  - The issue "Apply failed in envs/<root>" opens on failure and closes on the next green apply, in `drift.yml`'s
+    style.
+  - "Newest wins" uses concurrency groups; record the behaviour in the workflow's header comment.
+- [x] **actionlint and zizmor clean;** `make check` green.
+- [x] **Commit:** `feat(ci): apply.yml, plan then the owner's approval then apply`.
+
+**Executed (2026-11-28):** faa24c4..1861208. `apply.yml`: push to main and dispatch only; a three-state `APPLY_ENABLED`; the planner plans, then the encrypted check, the guards, the digest and a 2-day artifact; the owner approves `infra-apply-<root>`; the applier applies the exact plan and verifies; prod runs after apps, or after apps was skipped or superseded. Comments and issues come from jobs with no cloud token (tested). There are no concurrency groups: an apply is superseded only by a later commit to its root (design §5.8 amended), and the state lock plus stale-plan refusal keep applies safe. 1 ruling round and 2 fix rounds. The review caught that `actions/checkout` re-points `origin/main` (the superseded check now reads the real main tip). 234 bats; fresh clone, actionlint and zizmor clean.
+
+### Task L5.7: GitHub environments as code
+**Files:** `scripts/github-settings.sh`, `tests/github-settings.bats`.
+
+- [x] **Tests first:**
+  - The dry run prints the `PUT /repos/<repo>/environments/infra-apply-apps` and `…/infra-apply-prod` bodies.
+  - Each environment has: reviewers (the repository owner, whose user id is read from the API at run time; nothing
+    hard-coded), `prevent_self_review: false`, custom branch policies with `main` only; `wait_timer: 5` on prod only.
+  - `--apply` is idempotent.
+  - An owner that's an organization, not a user, stops `--apply` with a named message (the team reviewer would be a
+    choice to make).
+  - The script never sets secrets. It prints which environment secrets to set, by name.
+- [x] **Implement** with the existing `call()` helper.
+- [x] **Commit:** `feat(settings): the infra-apply environments, with the owner as reviewer`.
+
+**Executed (2026-11-28):** c4f05fe..9def624. `github-settings.sh` creates `infra-apply-apps` and `infra-apply-prod`: the repository owner (read from the API) as reviewer, self-review allowed, a `main`-only branch policy, and a 5-minute wait on prod. An Organization owner stops `--apply`. Secrets are printed by name, never set. The review approved it; 1 follow-up commit (fail closed on an unreadable policy list, and match the policy type). 25 bats; fresh clone clean.
+
+### Task L5.8: Docs: the CI flow, break-glass, and the rollout runbook
+**Files:**
+- `README.md`: "Applying" becomes the CI flow, plus "Break-glass"; line 7 is rewritten.
+- `docs/operations/ci-applies.md` (new):
+  - how to approve and read the summary;
+  - dry runs and the `allow_*` inputs;
+  - a stale plan, a missing artifact, a failed apply or verify;
+  - `force-unlock`;
+  - the bootstrap reminder;
+  - the apply-failure issue;
+  - the rollout steps, with each plan's exact expected counts (§5.12).
+- `docs/ci-identity-runbook.md`: the planner now lives in bootstrap.
+- `docs/production-runbook.md` and every `docs/operations/*` step that applies an env root: it becomes "merge, then
+  approve the run". The bootstrap and import steps stay by hand.
+- `docs/operations/github-identity.md` §6.8: the five gaps from L4.8's Executed note.
+- The design file, committed. This plan's Global constraints gain one line: CI applies non-bootstrap roots after the
+  owner's approval; the agent rule is unchanged.
+- `tests/operations-docs.bats`.
+
+- [x] **Tests first:**
+  - `operations-docs.bats`: the new page's anchors and links resolve, and every rollout step names its expected
+    `Plan:` line;
+  - the README no longer says "never from CI".
+- [x] **Write the docs.** zsh-safe commands (braced variables, `printf`, no comments in code blocks); no values.
+- [x] **Commit:** `docs: CI applies, break-glass, and the rollout runbook`.
+
+**Executed (2026-11-28):** a3faf30..cb4ffdf. `docs/operations/ci-applies.md` is the single runbook: approving and reading a run, dry runs and `allow_*`, the three `APPLY_ENABLED` states, superseded and stale runs, failures and exit codes, force-unlock, the bootstrap reminder, the rollout with counts derived from the code (12 / 12 forget / 16; prod 39 and 23, computed), and the risks IAM can't enforce, each mapped to its control. The README covers the CI flow and break-glass (`APPLY_ENABLED=plan` dry run). The runbooks and bootstrap READMEs are updated, and the §6.8 gaps are fixed. `TF_VAR_ci_*` and 7 unused secret gates are removed; the subject prefix stays masked (masking-only `REDACT_CI_*`) until step 2b. 1 ruling round and 1 fix round; 257 bats, and a fresh clone clean.
+
+### Task L5.9: The owner's rollout (owner-run; ticked as each step is done)
+Per §5.12, from `docs/operations/ci-applies.md`:
+- [ ] **1. Phase 5 merged,** with `APPLY_ENABLED` unset.
+- [ ] **2a. `bootstrap/`, flags false:** 12 to import, 0 to add, 1 to change (`google_project_service.cloudbilling`:
+  `disable_on_destroy` and `disable_dependent_services`, state only), 0 to destroy. Any create is a stop.
+- [ ] **2b. `envs/apps`:** the planner leaves the state, 0 to destroy, then `No changes`.
+- [ ] **2c. `bootstrap/`, `planner_admits_apply = true`, `enable_applier = true`:** adds for the applier, 1 in-place
+  update, 0 to destroy.
+- [ ] **2d. Environments and secrets:** `github-settings.sh --apply`, then the `infra-apply-apps` secrets set.
+- [ ] **3.** `APPLY_ENABLED=plan`, then a dispatch with `mode=plan`, `root=apps`: `No changes`.
+- [ ] **4.** `APPLY_ENABLED=true`; a first harmless change, through merge, approve and apply. Verify reports
+  `No changes`.
+- [ ] **5. Prod:** the same steps, when production is built (`bootstrap/prod`, `infra-apply-prod`).
+
+### Phase 5 close
+A whole-branch review on the most capable model and its single fix wave, a CI-parity replay (`make check`, plus
+actionlint and zizmor), the plan ticked, then the push and PR on the owner's approval.
+
+**Executed (2026-11-28):** the whole-branch review of 187f15a..ff01495 on the most capable model found no Critical, 1 Important (the bootstrap reminder missed bootstrap-only modules) and 6 Minor. One fix wave, bed43e4, fixed them all; it also reorders the apply job so every script runs from the approved commit, and turns an empty allowed list into `hasOnly(['none'])` with a lint step in 2c. Its scoped re-review: all addressed. The controller's CI-parity replay in a fresh clone (credentials blocked): fmt, validate, tflint, checkov (115/0), test (261/261), shellcheck, secrets and actions all green. gitleaks is clean on 41 commits, the authorship is noreply only, and no owner value appears in added lines. Waiting for the owner's approval to push and open the PR.
 
 ## Carried from the setup-guide fixes (2026-11-25)
 

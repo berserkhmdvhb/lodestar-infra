@@ -1,0 +1,13 @@
+roles/owner
+roles/editor
+roles/iam.securityAdmin
+roles/iam.serviceAccountTokenCreator
+roles/resourcemanager.projectIamAdmin
+roles/iam.serviceAccountAdmin
+roles/iam.serviceAccountUser
+roles/iam.workloadIdentityUser
+roles/iam.workloadIdentityPoolAdmin
+roles/serviceusage.serviceUsageAdmin
+roles/billing.costsManager
+roles/container.clusterAdmin
+roles/secretmanager.admin

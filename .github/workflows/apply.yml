@@ -1,0 +1,1076 @@
+name: Apply
+
+# CI applies envs/apps and envs/prod (design docs/designs/2026-11-28-ci-applies.md, section 5). A merge to main,
+# or a manual run, plans the changed root as the read-only planner (plan-<root>, the same identity, inputs and
+# no-log rules as plan.yml). With changes, a passing policy check (scripts/ci-plan-policy.sh) and mode=apply, the
+# encrypted plan is uploaded with its SHA-256. The owner approves that exact plan through the GitHub environment
+# infra-apply-<root>; apply-<root> then applies it as the applier (that environment's secrets) and verifies it
+# (scripts/ci-apply.sh). Nothing identifying reaches the public log, the PR comment or the issue: they hold only the
+# redacted summaries. apply-prod runs only after apps succeeded or was skipped, never after an apps failure.
+#
+# APPLY_ENABLED (a repository variable): unset or any other value, only the `disabled` notice job runs; `plan`, the
+# plan jobs plan and summarise only (no upload, no apply job); `true`, the full flow. A dispatch with mode=plan
+# plans only. The allow_* inputs exist only on a dispatch; a merge always runs with them false.
+# bootstrap/** is applied by hand: its paths never plan an env root here; a merge touching it, or a module the
+# bootstrap roots call (gcp-ci-applier, gcp-ci-planner, gcp-state-backend, gcp-gke-connect-role), gets a notice and a
+# PR comment (bootstrap-reminder, comment-bootstrap). A merge whose plan hits a policy guard gets a PR comment with
+# the hit lines (comment-plan-<root>). The report job opens "Apply failed" only for a failed apply.
+#
+# Superseded, per root (design 5.6, amended): there are no concurrency groups, since GitHub cancels a pending job by
+# queue time, not by commit, and a push plans only the roots its own commit touched, so a group could drop a change.
+# Instead each apply job, after approval and before download, checks out main (ref: main, fetch-depth: 0, with the
+# job token, not persisted), so origin/main is main's tip; it then detaches to this run's commit and asserts HEAD is
+# it, so every script it runs is the approved commit's. Then scripts/ci-superseded.sh runs against origin/main. If a
+# commit on main after this run's commit would plan the same root (the plan filter's own rules), it skips with
+# "superseded by <short sha>, a later change to envs/<root>; its run plans this root (check that run's status)", since
+# that plan contains this one. A commit that is no longer on main fails closed. Safety doesn't depend on ordering: the state lock (-lock-timeout=5m) serialises applies, and
+# OpenTofu refuses a stale saved plan with nothing applied, reported as "stale: re-run the workflow".
+# When apps comes back superseded, apply-prod still runs (the owner's approval is the gate), with a notice to approve
+# prod only after the superseding run has applied apps, since a shared module change would reach prod first.
+# Comments and issues come from comment-plan-<root> and report-<root>, which hold no cloud credential and run no
+# tofu; the jobs with id-token: write hold no write-scoped GitHub token except actions: write on the apply jobs.
+# Never on pull_request: the planner's and the applier's WIF conditions admit only push and workflow_dispatch of
+# this file on main, and the applier only the subject of its environment. Setup: docs/ci-identity-runbook.md.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "envs/apps/**"
+      - "envs/prod/**"
+      - "bootstrap/**"
+      - "modules/**"
+      - "scripts/ci-*.sh"
+      - "scripts/lib-redact.sh"
+      - ".github/workflows/plan.yml"
+  workflow_dispatch:
+    inputs:
+      root:
+        description: The env root to plan, and to apply with mode=apply
+        type: choice
+        required: true
+        options: [apps, prod]
+      mode:
+        description: plan (a dry run) or apply (upload the plan and wait for the owner's approval)
+        type: choice
+        default: plan
+        options: [plan, apply]
+      allow_destroy:
+        description: Allow a delete, a replace or deletion_protection turned off
+        type: boolean
+        default: false
+      allow_privileged_iam:
+        description: Allow a privileged IAM change
+        type: boolean
+        default: false
+      allow_identity_change:
+        description: Allow a change to a workload identity
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  disabled:
+    name: Apply disabled
+    if: vars.APPLY_ENABLED != 'true' && vars.APPLY_ENABLED != 'plan'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Explain why nothing runs
+        run: |
+          echo "::notice::apply.yml is off: set the repository variable APPLY_ENABLED to plan or true (docs/operations/ci-applies.md)"
+
+  bootstrap-reminder:
+    name: Bootstrap reminder
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && (vars.APPLY_ENABLED == 'true' || vars.APPLY_ENABLED == 'plan')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.remind.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Remind to apply bootstrap by hand
+        id: remind
+        shell: bash
+        run: |
+          if git diff --no-renames --name-only HEAD^1 HEAD | grep -qE '^(bootstrap|modules/(gcp-ci-applier|gcp-ci-planner|gcp-state-backend|gcp-gke-connect-role))/'; then
+            echo "::notice::bootstrap changed: apply by hand (docs/operations/ci-applies.md)"
+            echo "bootstrap changed: apply by hand (docs/operations/ci-applies.md)" >> "${GITHUB_STEP_SUMMARY}"
+            echo "changed=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+  comment-bootstrap:
+    name: Comment the bootstrap reminder
+    needs: bootstrap-reminder
+    if: needs.bootstrap-reminder.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Comment the reminder on the merged PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          pr="$(gh api "repos/${GH_REPO}/commits/${SHA}/pulls" --jq '.[0].number // empty')"
+          if [[ -z "${pr}" ]]; then echo "no pull request for this commit"; exit 0; fi
+          gh pr comment "${pr}" --body "bootstrap changed: apply by hand (docs/operations/ci-applies.md)"
+
+  plan-apps:
+    name: Plan envs/apps
+    if: github.ref == 'refs/heads/main' && (vars.APPLY_ENABLED == 'true' || vars.APPLY_ENABLED == 'plan') && (github.event_name == 'push' || inputs.root == 'apps')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
+      uploaded: ${{ steps.upload.outcome == 'success' }}
+      summary: ${{ steps.encode.outputs.summary }}
+      guards: ${{ steps.policy.outputs.guards }}
+    steps:
+      - name: Check that the CI identity is configured
+        id: cfg
+        env:
+          GCP_CI_WIF_PROVIDER: ${{ secrets.GCP_CI_WIF_PROVIDER }}
+          GCP_CI_SA: ${{ secrets.GCP_CI_SA }}
+          TF_PROJECT_ID: ${{ secrets.TF_PROJECT_ID }}
+          TF_PROJECT_NUMBER: ${{ secrets.TF_PROJECT_NUMBER }}
+          TF_BILLING_ACCOUNT: ${{ secrets.TF_BILLING_ACCOUNT }}
+          TF_BUDGET_ID: ${{ secrets.TF_BUDGET_ID }}
+          TF_BUDGET_DISPLAY_NAME: ${{ secrets.TF_BUDGET_DISPLAY_NAME }}
+          TF_GITHUB_REPOSITORY: ${{ secrets.TF_GITHUB_REPOSITORY }}
+          TF_GITHUB_OWNER_ID: ${{ secrets.TF_GITHUB_OWNER_ID }}
+          TF_GITHUB_REPO_ID: ${{ secrets.TF_GITHUB_REPO_ID }}
+          TF_SUB_CLAIM_PREFIX: ${{ secrets.TF_SUB_CLAIM_PREFIX }}
+          TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+          TF_STATE_KMS_KEY_ID: ${{ secrets.TF_STATE_KMS_KEY_ID }}
+          TF_REGION: ${{ vars.TF_REGION }}
+          TF_ZONE: ${{ vars.TF_ZONE }}
+        run: |
+          missing=0
+          for name in GCP_CI_WIF_PROVIDER GCP_CI_SA TF_PROJECT_ID TF_PROJECT_NUMBER TF_BILLING_ACCOUNT TF_BUDGET_ID \
+            TF_BUDGET_DISPLAY_NAME TF_GITHUB_REPOSITORY TF_GITHUB_OWNER_ID TF_GITHUB_REPO_ID TF_SUB_CLAIM_PREFIX \
+            TF_STATE_BUCKET TF_STATE_KMS_KEY_ID \
+            TF_REGION TF_ZONE; do
+            if [[ -z "${!name}" ]]; then missing=1; fi
+          done
+          if [[ "${missing}" -eq 1 ]]; then
+            echo "configured=false" >> "${GITHUB_OUTPUT}"
+            echo "CI identity not configured yet; see docs/ci-identity-runbook.md" >> "${GITHUB_STEP_SUMMARY}"
+          else
+            echo "configured=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.cfg.outputs.configured == 'true'
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Check whether envs/apps changed
+        id: paths
+        if: steps.cfg.outputs.configured == 'true'
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+        shell: bash
+        run: git diff --no-renames --name-only HEAD^1 HEAD | { grep -v '^bootstrap/' || true; } | scripts/ci-changed.sh apps
+
+      - name: Install OpenTofu (the pinned release only)
+        if: steps.cfg.outputs.configured == 'true' && steps.paths.outputs.run == 'true'
+        run: |
+          scripts/tools.sh install tofu
+          echo "${GITHUB_WORKSPACE}/.tools/bin" >> "${GITHUB_PATH}"
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        if: steps.cfg.outputs.configured == 'true' && steps.paths.outputs.run == 'true'
+        with:
+          workload_identity_provider: ${{ secrets.GCP_CI_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_CI_SA }}
+
+      - name: Plan (summary only)
+        id: plan
+        if: steps.cfg.outputs.configured == 'true' && steps.paths.outputs.run == 'true'
+        env:
+          TF_VAR_project_id: ${{ secrets.TF_PROJECT_ID }}
+          TF_VAR_project_number: ${{ secrets.TF_PROJECT_NUMBER }}
+          TF_VAR_billing_account: ${{ secrets.TF_BILLING_ACCOUNT }}
+          TF_VAR_budget_id: ${{ secrets.TF_BUDGET_ID }}
+          TF_VAR_budget_display_name: ${{ secrets.TF_BUDGET_DISPLAY_NAME }}
+          TF_VAR_github_repository: ${{ secrets.TF_GITHUB_REPOSITORY }}
+          TF_VAR_github_owner_id: ${{ secrets.TF_GITHUB_OWNER_ID }}
+          TF_VAR_github_repo_id: ${{ secrets.TF_GITHUB_REPO_ID }}
+          TF_VAR_sub_claim_prefix: ${{ secrets.TF_SUB_CLAIM_PREFIX }}
+          TF_VAR_state_bucket: ${{ secrets.TF_STATE_BUCKET }}
+          TF_VAR_state_kms_key_id: ${{ secrets.TF_STATE_KMS_KEY_ID }}
+          TF_VAR_region: ${{ vars.TF_REGION }}
+          TF_VAR_zone: ${{ vars.TF_ZONE }}
+          REDACT_WIF_PROVIDER: ${{ secrets.GCP_CI_WIF_PROVIDER }}
+          REDACT_SA: ${{ secrets.GCP_CI_SA }}
+          REDACT_CI_SUB_CLAIM_PREFIX: ${{ secrets.TF_CI_SUB_CLAIM_PREFIX }}
+          REDACT_CI_GITHUB_REPO_ID: ${{ secrets.TF_CI_GITHUB_REPO_ID }}
+          REDACT_CI_GITHUB_REPOSITORY: ${{ secrets.TF_CI_GITHUB_REPOSITORY }}
+        run: |
+          CI_PLAN_OUT="${RUNNER_TEMP}/apps.tfplan" CI_PLAN_JSON="${RUNNER_TEMP}/plan.json" \
+            scripts/ci-plan.sh "${RUNNER_TEMP}/summary.md"
+
+      - name: Check that the plan file is encrypted
+        if: steps.plan.outcome == 'success'
+        run: scripts/ci-plan-encrypted.sh "${RUNNER_TEMP}/apps.tfplan"
+
+      - name: Policy checks (summary only)
+        id: policy
+        if: steps.plan.outcome == 'success'
+        env:
+          TF_VAR_project_id: ${{ secrets.TF_PROJECT_ID }}
+          TF_VAR_project_number: ${{ secrets.TF_PROJECT_NUMBER }}
+          TF_VAR_billing_account: ${{ secrets.TF_BILLING_ACCOUNT }}
+          TF_VAR_budget_id: ${{ secrets.TF_BUDGET_ID }}
+          TF_VAR_budget_display_name: ${{ secrets.TF_BUDGET_DISPLAY_NAME }}
+          TF_VAR_github_repository: ${{ secrets.TF_GITHUB_REPOSITORY }}
+          TF_VAR_github_owner_id: ${{ secrets.TF_GITHUB_OWNER_ID }}
+          TF_VAR_github_repo_id: ${{ secrets.TF_GITHUB_REPO_ID }}
+          TF_VAR_sub_claim_prefix: ${{ secrets.TF_SUB_CLAIM_PREFIX }}
+          TF_VAR_state_bucket: ${{ secrets.TF_STATE_BUCKET }}
+          TF_VAR_state_kms_key_id: ${{ secrets.TF_STATE_KMS_KEY_ID }}
+          TF_VAR_region: ${{ vars.TF_REGION }}
+          TF_VAR_zone: ${{ vars.TF_ZONE }}
+          REDACT_WIF_PROVIDER: ${{ secrets.GCP_CI_WIF_PROVIDER }}
+          REDACT_SA: ${{ secrets.GCP_CI_SA }}
+          REDACT_CI_SUB_CLAIM_PREFIX: ${{ secrets.TF_CI_SUB_CLAIM_PREFIX }}
+          REDACT_CI_GITHUB_REPO_ID: ${{ secrets.TF_CI_GITHUB_REPO_ID }}
+          REDACT_CI_GITHUB_REPOSITORY: ${{ secrets.TF_CI_GITHUB_REPOSITORY }}
+          ALLOW_DESTROY: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_destroy || false }}
+          ALLOW_PRIVILEGED_IAM: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_privileged_iam || false }}
+          ALLOW_IDENTITY_CHANGE: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_identity_change || false }}
+          MODE: ${{ github.event_name == 'push' && 'apply' || inputs.mode }}
+          APPLY_ENABLED: ${{ vars.APPLY_ENABLED }}
+        run: |
+          code=0
+          scripts/ci-plan-policy.sh "${RUNNER_TEMP}/plan.json" "${RUNNER_TEMP}/summary.md" || code=$?
+          {
+            echo "### Plan for envs/apps"
+            echo
+            echo "Mode: ${MODE}; APPLY_ENABLED: ${APPLY_ENABLED}."
+            echo
+            cat "${RUNNER_TEMP}/summary.md"
+          } >> "${GITHUB_STEP_SUMMARY}"
+          if [[ "${code}" -eq 3 ]]; then
+            # the guard hit lines only, already redacted by the policy script, for comment-plan-apps
+            hits="$(grep -E '^- (destroy|deletion-protection|privileged-iam|identity): ' "${RUNNER_TEMP}/summary.md" | head -c 60000 || true)"
+            echo "guards=$(base64 -w0 <<<"${hits}")" >> "${GITHUB_OUTPUT}"
+          fi
+          exit "${code}"
+
+      - name: Record the plan digest
+        id: digest
+        if: steps.plan.outputs.exitcode == '2'
+        run: |
+          sum="$(sha256sum "${RUNNER_TEMP}/apps.tfplan" | cut -d' ' -f1)"
+          echo "sha256=${sum}" >> "${GITHUB_OUTPUT}"
+          printf '\nPlan digest (SHA-256): %s\n' "${sum}" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload the encrypted plan
+        id: upload
+        if: steps.plan.outputs.exitcode == '2' && vars.APPLY_ENABLED == 'true' && (github.event_name == 'push' || inputs.mode == 'apply')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tfplan-apps-${{ github.run_id }}
+          path: ${{ runner.temp }}/apps.tfplan
+          retention-days: 2
+          if-no-files-found: error
+
+      - name: Pass the summary to the comment job
+        id: encode
+        if: steps.upload.outcome == 'success' && github.event_name == 'push'
+        run: |
+          f="${RUNNER_TEMP}/summary.md"
+          if [[ "$(wc -c < "${f}")" -gt 60000 ]]; then
+            { head -c 60000 "${f}"; printf '\n\n(truncated: the full summary is in the run)\n'; } > "${f}.cut"
+          else
+            cp "${f}" "${f}.cut"
+          fi
+          echo "summary=$(base64 -w0 "${f}.cut")" >> "${GITHUB_OUTPUT}"
+          rm -f "${f}.cut"
+
+      - name: Remove the plan, its JSON and the summary files
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/apps.tfplan" "${RUNNER_TEMP}/plan.json" "${RUNNER_TEMP}/summary.md"
+
+  comment-plan-apps:
+    name: Comment the envs/apps plan
+    needs: plan-apps
+    if: ${{ !cancelled() && github.event_name == 'push' && (needs.plan-apps.outputs.uploaded == 'true' || needs.plan-apps.outputs.guards != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Comment the plan on the merged PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          SUMMARY: ${{ needs.plan-apps.outputs.summary }}
+          GUARDS: ${{ needs.plan-apps.outputs.guards }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          pr="$(gh api "repos/${GH_REPO}/commits/${SHA}/pulls" --jq '.[0].number // empty')"
+          if [[ -z "${pr}" ]]; then echo "no pull request for this commit"; exit 0; fi
+          {
+            if [[ -n "${GUARDS}" ]]; then
+              echo "### envs/apps: blocked by a policy guard, nothing to approve"
+              echo
+              echo '```text'
+              base64 -d <<<"${GUARDS}"
+              echo '```'
+              echo
+              echo "Read each hit, then dispatch with the matching allow_* input to proceed: ${RUN_URL}"
+            else
+              echo "### envs/apps: plan, waiting for approval"
+              echo
+              base64 -d <<<"${SUMMARY}"
+              echo
+              echo "Approve or reject the run: ${RUN_URL}"
+            fi
+          } > "${RUNNER_TEMP}/comment.md"
+          gh pr comment "${pr}" --body-file "${RUNNER_TEMP}/comment.md"
+          rm -f "${RUNNER_TEMP}/comment.md"
+
+  plan-prod:
+    name: Plan envs/prod
+    if: github.ref == 'refs/heads/main' && (vars.APPLY_ENABLED == 'true' || vars.APPLY_ENABLED == 'plan') && (github.event_name == 'push' || inputs.root == 'prod')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
+      uploaded: ${{ steps.upload.outcome == 'success' }}
+      summary: ${{ steps.encode.outputs.summary }}
+      guards: ${{ steps.policy.outputs.guards }}
+    steps:
+      - name: Check that the production CI identity is configured
+        id: cfg
+        env:
+          TF_PROD_CI_WIF_PROVIDER: ${{ secrets.TF_PROD_CI_WIF_PROVIDER }}
+          TF_PROD_CI_SA: ${{ secrets.TF_PROD_CI_SA }}
+          TF_PROD_PROJECT_ID: ${{ secrets.TF_PROD_PROJECT_ID }}
+          TF_PROD_PROJECT_NUMBER: ${{ secrets.TF_PROD_PROJECT_NUMBER }}
+          TF_PROD_BILLING_ACCOUNT: ${{ secrets.TF_PROD_BILLING_ACCOUNT }}
+          TF_PROD_SERVICES: ${{ secrets.TF_PROD_SERVICES }}
+          TF_PROD_STATE_BUCKET: ${{ secrets.TF_PROD_STATE_BUCKET }}
+          TF_PROD_STATE_KMS_KEY_ID: ${{ secrets.TF_PROD_STATE_KMS_KEY_ID }}
+          TF_PROD_REGION: ${{ vars.TF_PROD_REGION }}
+          TF_PROD_NODE_LOCATIONS: ${{ vars.TF_PROD_NODE_LOCATIONS }}
+        run: |
+          missing=0
+          for name in \
+            TF_PROD_CI_WIF_PROVIDER TF_PROD_CI_SA TF_PROD_PROJECT_ID TF_PROD_PROJECT_NUMBER \
+            TF_PROD_BILLING_ACCOUNT TF_PROD_SERVICES \
+            TF_PROD_STATE_BUCKET \
+            TF_PROD_STATE_KMS_KEY_ID TF_PROD_REGION TF_PROD_NODE_LOCATIONS; do
+            if [[ -z "${!name}" ]]; then missing=1; fi
+          done
+          if [[ "${missing}" -eq 1 ]]; then
+            echo "configured=false" >> "${GITHUB_OUTPUT}"
+            echo "Production CI identity not configured yet; see docs/ci-identity-runbook.md" >> "${GITHUB_STEP_SUMMARY}"
+          else
+            echo "configured=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.cfg.outputs.configured == 'true'
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Check whether envs/prod changed
+        id: paths
+        if: steps.cfg.outputs.configured == 'true'
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+        shell: bash
+        run: git diff --no-renames --name-only HEAD^1 HEAD | { grep -v '^bootstrap/' || true; } | scripts/ci-changed.sh prod
+
+      - name: Install OpenTofu (the pinned release only)
+        if: steps.cfg.outputs.configured == 'true' && steps.paths.outputs.run == 'true'
+        run: |
+          scripts/tools.sh install tofu
+          echo "${GITHUB_WORKSPACE}/.tools/bin" >> "${GITHUB_PATH}"
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        if: steps.cfg.outputs.configured == 'true' && steps.paths.outputs.run == 'true'
+        with:
+          workload_identity_provider: ${{ secrets.TF_PROD_CI_WIF_PROVIDER }}
+          service_account: ${{ secrets.TF_PROD_CI_SA }}
+
+      - name: Plan (summary only)
+        id: plan
+        if: steps.cfg.outputs.configured == 'true' && steps.paths.outputs.run == 'true'
+        env:
+          TF_VAR_project_id: ${{ secrets.TF_PROD_PROJECT_ID }}
+          TF_VAR_project_number: ${{ secrets.TF_PROD_PROJECT_NUMBER }}
+          TF_VAR_billing_account: ${{ secrets.TF_PROD_BILLING_ACCOUNT }}
+          TF_VAR_services: ${{ secrets.TF_PROD_SERVICES }}
+          TF_VAR_state_bucket: ${{ secrets.TF_PROD_STATE_BUCKET }}
+          TF_VAR_state_kms_key_id: ${{ secrets.TF_PROD_STATE_KMS_KEY_ID }}
+          TF_VAR_region: ${{ vars.TF_PROD_REGION }}
+          TF_VAR_node_locations: ${{ vars.TF_PROD_NODE_LOCATIONS }}
+          CI_PLAN_DIR: envs/prod
+          CI_MASK_JSON: TF_VAR_services
+          REDACT_WIF_PROVIDER: ${{ secrets.TF_PROD_CI_WIF_PROVIDER }}
+          REDACT_SA: ${{ secrets.TF_PROD_CI_SA }}
+        run: |
+          CI_PLAN_OUT="${RUNNER_TEMP}/prod.tfplan" CI_PLAN_JSON="${RUNNER_TEMP}/plan.json" \
+            scripts/ci-plan.sh "${RUNNER_TEMP}/summary.md"
+
+      - name: Check that the plan file is encrypted
+        if: steps.plan.outcome == 'success'
+        run: scripts/ci-plan-encrypted.sh "${RUNNER_TEMP}/prod.tfplan"
+
+      - name: Policy checks (summary only)
+        id: policy
+        if: steps.plan.outcome == 'success'
+        env:
+          TF_VAR_project_id: ${{ secrets.TF_PROD_PROJECT_ID }}
+          TF_VAR_project_number: ${{ secrets.TF_PROD_PROJECT_NUMBER }}
+          TF_VAR_billing_account: ${{ secrets.TF_PROD_BILLING_ACCOUNT }}
+          TF_VAR_services: ${{ secrets.TF_PROD_SERVICES }}
+          TF_VAR_state_bucket: ${{ secrets.TF_PROD_STATE_BUCKET }}
+          TF_VAR_state_kms_key_id: ${{ secrets.TF_PROD_STATE_KMS_KEY_ID }}
+          TF_VAR_region: ${{ vars.TF_PROD_REGION }}
+          TF_VAR_node_locations: ${{ vars.TF_PROD_NODE_LOCATIONS }}
+          CI_MASK_JSON: TF_VAR_services
+          REDACT_WIF_PROVIDER: ${{ secrets.TF_PROD_CI_WIF_PROVIDER }}
+          REDACT_SA: ${{ secrets.TF_PROD_CI_SA }}
+          ALLOW_DESTROY: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_destroy || false }}
+          ALLOW_PRIVILEGED_IAM: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_privileged_iam || false }}
+          ALLOW_IDENTITY_CHANGE: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_identity_change || false }}
+          MODE: ${{ github.event_name == 'push' && 'apply' || inputs.mode }}
+          APPLY_ENABLED: ${{ vars.APPLY_ENABLED }}
+        run: |
+          code=0
+          scripts/ci-plan-policy.sh "${RUNNER_TEMP}/plan.json" "${RUNNER_TEMP}/summary.md" || code=$?
+          {
+            echo "### Plan for envs/prod"
+            echo
+            echo "Mode: ${MODE}; APPLY_ENABLED: ${APPLY_ENABLED}."
+            echo
+            cat "${RUNNER_TEMP}/summary.md"
+          } >> "${GITHUB_STEP_SUMMARY}"
+          if [[ "${code}" -eq 3 ]]; then
+            # the guard hit lines only, already redacted by the policy script, for comment-plan-prod
+            hits="$(grep -E '^- (destroy|deletion-protection|privileged-iam|identity): ' "${RUNNER_TEMP}/summary.md" | head -c 60000 || true)"
+            echo "guards=$(base64 -w0 <<<"${hits}")" >> "${GITHUB_OUTPUT}"
+          fi
+          exit "${code}"
+
+      - name: Record the plan digest
+        id: digest
+        if: steps.plan.outputs.exitcode == '2'
+        run: |
+          sum="$(sha256sum "${RUNNER_TEMP}/prod.tfplan" | cut -d' ' -f1)"
+          echo "sha256=${sum}" >> "${GITHUB_OUTPUT}"
+          printf '\nPlan digest (SHA-256): %s\n' "${sum}" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload the encrypted plan
+        id: upload
+        if: steps.plan.outputs.exitcode == '2' && vars.APPLY_ENABLED == 'true' && (github.event_name == 'push' || inputs.mode == 'apply')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tfplan-prod-${{ github.run_id }}
+          path: ${{ runner.temp }}/prod.tfplan
+          retention-days: 2
+          if-no-files-found: error
+
+      - name: Pass the summary to the comment job
+        id: encode
+        if: steps.upload.outcome == 'success' && github.event_name == 'push'
+        run: |
+          f="${RUNNER_TEMP}/summary.md"
+          if [[ "$(wc -c < "${f}")" -gt 60000 ]]; then
+            { head -c 60000 "${f}"; printf '\n\n(truncated: the full summary is in the run)\n'; } > "${f}.cut"
+          else
+            cp "${f}" "${f}.cut"
+          fi
+          echo "summary=$(base64 -w0 "${f}.cut")" >> "${GITHUB_OUTPUT}"
+          rm -f "${f}.cut"
+
+      - name: Remove the plan, its JSON and the summary files
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/prod.tfplan" "${RUNNER_TEMP}/plan.json" "${RUNNER_TEMP}/summary.md"
+
+  comment-plan-prod:
+    name: Comment the envs/prod plan
+    needs: plan-prod
+    if: ${{ !cancelled() && github.event_name == 'push' && (needs.plan-prod.outputs.uploaded == 'true' || needs.plan-prod.outputs.guards != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Comment the plan on the merged PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          SUMMARY: ${{ needs.plan-prod.outputs.summary }}
+          GUARDS: ${{ needs.plan-prod.outputs.guards }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          pr="$(gh api "repos/${GH_REPO}/commits/${SHA}/pulls" --jq '.[0].number // empty')"
+          if [[ -z "${pr}" ]]; then echo "no pull request for this commit"; exit 0; fi
+          {
+            if [[ -n "${GUARDS}" ]]; then
+              echo "### envs/prod: blocked by a policy guard, nothing to approve"
+              echo
+              echo '```text'
+              base64 -d <<<"${GUARDS}"
+              echo '```'
+              echo
+              echo "Read each hit, then dispatch with the matching allow_* input to proceed: ${RUN_URL}"
+            else
+              echo "### envs/prod: plan, waiting for approval"
+              echo
+              base64 -d <<<"${SUMMARY}"
+              echo
+              echo "Approve or reject the run: ${RUN_URL}"
+            fi
+          } > "${RUNNER_TEMP}/comment.md"
+          gh pr comment "${pr}" --body-file "${RUNNER_TEMP}/comment.md"
+          rm -f "${RUNNER_TEMP}/comment.md"
+
+  apply-apps:
+    name: Apply envs/apps
+    needs: plan-apps
+    if: github.ref == 'refs/heads/main' && vars.APPLY_ENABLED == 'true' && needs.plan-apps.outputs.uploaded == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: infra-apply-apps
+    permissions:
+      contents: read
+      id-token: write
+      actions: write
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+      superseded_by: ${{ steps.superseded.outputs.by }}
+      summary: ${{ steps.encode.outputs.summary }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check out this run's commit
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          git checkout --quiet --detach "${SHA}"
+          if [[ "$(git rev-parse HEAD)" != "${SHA}" ]]; then echo "::error::HEAD is not this run's commit; nothing is applied"; exit 1; fi
+
+      - name: Check that no later commit on main supersedes this apply
+        id: superseded
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          scripts/ci-superseded.sh apps "${SHA}" origin/main
+
+      - name: Check that the applier is configured
+        if: steps.superseded.outputs.superseded == 'false'
+        env:
+          APPLY_WIF_PROVIDER: ${{ secrets.APPLY_WIF_PROVIDER }}
+          APPLY_SA: ${{ secrets.APPLY_SA }}
+          TF_PROJECT_ID: ${{ secrets.TF_PROJECT_ID }}
+          TF_PROJECT_NUMBER: ${{ secrets.TF_PROJECT_NUMBER }}
+          TF_BILLING_ACCOUNT: ${{ secrets.TF_BILLING_ACCOUNT }}
+          TF_BUDGET_ID: ${{ secrets.TF_BUDGET_ID }}
+          TF_BUDGET_DISPLAY_NAME: ${{ secrets.TF_BUDGET_DISPLAY_NAME }}
+          TF_GITHUB_REPOSITORY: ${{ secrets.TF_GITHUB_REPOSITORY }}
+          TF_GITHUB_OWNER_ID: ${{ secrets.TF_GITHUB_OWNER_ID }}
+          TF_GITHUB_REPO_ID: ${{ secrets.TF_GITHUB_REPO_ID }}
+          TF_SUB_CLAIM_PREFIX: ${{ secrets.TF_SUB_CLAIM_PREFIX }}
+          TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+          TF_STATE_KMS_KEY_ID: ${{ secrets.TF_STATE_KMS_KEY_ID }}
+          TF_REGION: ${{ vars.TF_REGION }}
+          TF_ZONE: ${{ vars.TF_ZONE }}
+        run: |
+          missing=""
+          for name in APPLY_WIF_PROVIDER APPLY_SA TF_PROJECT_ID TF_PROJECT_NUMBER TF_BILLING_ACCOUNT TF_BUDGET_ID \
+            TF_BUDGET_DISPLAY_NAME TF_GITHUB_REPOSITORY TF_GITHUB_OWNER_ID TF_GITHUB_REPO_ID TF_SUB_CLAIM_PREFIX \
+            TF_STATE_BUCKET TF_STATE_KMS_KEY_ID \
+            TF_REGION TF_ZONE; do
+            if [[ -z "${!name}" ]]; then missing="${missing} ${name}"; fi
+          done
+          if [[ -n "${missing}" ]]; then
+            echo "::error::not configured:${missing} (APPLY_* are secrets of the environment infra-apply-apps); see docs/ci-identity-runbook.md"
+            echo "Not configured:${missing}" > "${RUNNER_TEMP}/summary.md"
+            exit 1
+          fi
+
+      - name: Download the encrypted plan
+        if: steps.superseded.outputs.superseded == 'false'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tfplan-apps-${{ github.run_id }}
+          path: ${{ runner.temp }}/artifact
+
+      - name: Install OpenTofu (the pinned release only)
+        if: steps.superseded.outputs.superseded == 'false'
+        run: |
+          scripts/tools.sh install tofu
+          echo "${GITHUB_WORKSPACE}/.tools/bin" >> "${GITHUB_PATH}"
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        if: steps.superseded.outputs.superseded == 'false'
+        with:
+          workload_identity_provider: ${{ secrets.APPLY_WIF_PROVIDER }}
+          service_account: ${{ secrets.APPLY_SA }}
+
+      - name: Init, apply and verify (summary only)
+        id: apply
+        if: steps.superseded.outputs.superseded == 'false'
+        env:
+          TF_VAR_project_id: ${{ secrets.TF_PROJECT_ID }}
+          TF_VAR_project_number: ${{ secrets.TF_PROJECT_NUMBER }}
+          TF_VAR_billing_account: ${{ secrets.TF_BILLING_ACCOUNT }}
+          TF_VAR_budget_id: ${{ secrets.TF_BUDGET_ID }}
+          TF_VAR_budget_display_name: ${{ secrets.TF_BUDGET_DISPLAY_NAME }}
+          TF_VAR_github_repository: ${{ secrets.TF_GITHUB_REPOSITORY }}
+          TF_VAR_github_owner_id: ${{ secrets.TF_GITHUB_OWNER_ID }}
+          TF_VAR_github_repo_id: ${{ secrets.TF_GITHUB_REPO_ID }}
+          TF_VAR_sub_claim_prefix: ${{ secrets.TF_SUB_CLAIM_PREFIX }}
+          TF_VAR_state_bucket: ${{ secrets.TF_STATE_BUCKET }}
+          TF_VAR_state_kms_key_id: ${{ secrets.TF_STATE_KMS_KEY_ID }}
+          TF_VAR_region: ${{ vars.TF_REGION }}
+          TF_VAR_zone: ${{ vars.TF_ZONE }}
+          CI_PLAN_DIR: envs/apps
+          REDACT_WIF_PROVIDER: ${{ secrets.APPLY_WIF_PROVIDER }}
+          REDACT_SA: ${{ secrets.APPLY_SA }}
+          REDACT_CI_SUB_CLAIM_PREFIX: ${{ secrets.TF_CI_SUB_CLAIM_PREFIX }}
+          REDACT_CI_GITHUB_REPO_ID: ${{ secrets.TF_CI_GITHUB_REPO_ID }}
+          REDACT_CI_GITHUB_REPOSITORY: ${{ secrets.TF_CI_GITHUB_REPOSITORY }}
+          PLAN_SHA256: ${{ needs.plan-apps.outputs.sha256 }}
+        run: |
+          # shellcheck source=/dev/null
+          . scripts/lib-redact.sh
+          mask_json
+          log="${RUNNER_TEMP}/init.log"
+          if ! tofu -chdir="${CI_PLAN_DIR}" init -no-color -input=false > "${log}" 2>&1; then
+            echo "::error::tofu init failed; the full log is not published, only its error clauses follow"
+            error_clauses < "${log}" || true
+            echo "tofu init failed" > "${RUNNER_TEMP}/summary.md"
+            rm -f "${log}"
+            exit 5
+          fi
+          rm -f "${log}"
+          code=0
+          scripts/ci-apply.sh "${RUNNER_TEMP}/artifact/apps.tfplan" "${PLAN_SHA256}" "${RUNNER_TEMP}/summary.md" || code=$?
+          {
+            echo "### Apply of envs/apps"
+            echo
+            cat "${RUNNER_TEMP}/summary.md"
+          } >> "${GITHUB_STEP_SUMMARY}"
+          exit "${code}"
+
+      - name: Delete the artifact
+        if: steps.apply.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          NAME: tfplan-apps-${{ github.run_id }}
+        run: |
+          id="$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}/artifacts" --jq ".artifacts[] | select(.name == \"${NAME}\") | .id")" || id=""
+          if [[ -z "${id}" ]]; then echo "::warning::the plan artifact was not found, so it was not deleted"; exit 0; fi
+          gh api -X DELETE "repos/${GH_REPO}/actions/artifacts/${id}" > /dev/null || echo "::warning::deleting the plan artifact failed; it expires after 2 days"
+
+      - name: Record the apply result
+        id: result
+        if: always()
+        env:
+          APPLY: ${{ steps.apply.outcome }}
+          SUPERSEDED: ${{ steps.superseded.outputs.superseded }}
+          BY: ${{ steps.superseded.outputs.by }}
+        run: |
+          if [[ "${SUPERSEDED}" == "true" ]]; then
+            echo "superseded by ${BY}, a later change to envs/apps; its run plans this root (check that run's status)" > "${RUNNER_TEMP}/summary.md"
+            echo "result=superseded" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          case "${APPLY}" in
+            success) result=applied ;;
+            failure | cancelled) result=failed ;;
+            *) result=not-run ;;
+          esac
+          echo "result=${result}" >> "${GITHUB_OUTPUT}"
+
+      - name: Pass the summary to the report job
+        id: encode
+        if: always()
+        run: |
+          f="${RUNNER_TEMP}/summary.md"
+          [[ -s "${f}" ]] || echo "The job failed before the apply ran." > "${f}"
+          if [[ "$(wc -c < "${f}")" -gt 60000 ]]; then
+            { head -c 60000 "${f}"; printf '\n\n(truncated: the full summary is in the run)\n'; } > "${f}.cut"
+          else
+            cp "${f}" "${f}.cut"
+          fi
+          echo "summary=$(base64 -w0 "${f}.cut")" >> "${GITHUB_OUTPUT}"
+          rm -f "${f}.cut"
+
+      - name: Remove the plan and the summary files
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/artifact" "${RUNNER_TEMP}/summary.md" "${RUNNER_TEMP}/init.log"
+
+  report-apps:
+    name: Report the envs/apps apply
+    needs: apply-apps
+    if: ${{ always() && needs.apply-apps.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      JOB: ${{ needs.apply-apps.result }}
+      APPLY: ${{ needs.apply-apps.outputs.result }}
+      SUMMARY: ${{ needs.apply-apps.outputs.summary }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Decide what to report
+        id: decide
+        run: |
+          case "${APPLY}:${JOB}" in
+            applied:*) issue=close heading="applied and verified" ;;
+            superseded:*) issue=none heading="superseded by a later change to this root" ;;
+            failed:*) issue=open heading="apply failed" ;;
+            *:cancelled) issue=none heading="cancelled before the apply" ;;
+            not-run:*) issue=none heading="the apply did not run (configuration, download or setup failed)" ;;
+            :failure) issue=none heading="rejected, or the apply job did not start" ;;
+            *) echo "::error::unknown result ${APPLY:-none}/${JOB}"; exit 1 ;;
+          esac
+          echo "issue=${issue}" >> "${GITHUB_OUTPUT}"
+          echo "heading=${heading}" >> "${GITHUB_OUTPUT}"
+
+      - name: Open, update or close the apply issue
+        if: steps.decide.outputs.issue != 'none'
+        continue-on-error: true
+        env:
+          ISSUE: ${{ steps.decide.outputs.issue }}
+          TITLE: Apply failed in envs/apps
+        run: |
+          number="$(gh issue list --state open --author app/github-actions --limit 100 --json number,title \
+            --jq "[.[] | select(.title == \"${TITLE}\")][0].number // empty")"
+          if [[ "${ISSUE}" == "close" ]]; then
+            if [[ -n "${number}" ]]; then
+              gh issue close "${number}" --comment "Applied and verified in the latest run: ${RUN_URL}"
+            fi
+          else
+            {
+              echo "The approved apply of envs/apps failed. The summary lists counts, addresses and error headlines only, never values."
+              echo
+              if [[ -n "${SUMMARY}" ]]; then base64 -d <<<"${SUMMARY}"; else echo "No summary: see the run."; fi
+              echo
+              echo "Run: ${RUN_URL}"
+            } > "${RUNNER_TEMP}/issue.md"
+            if [[ -n "${number}" ]]; then
+              gh issue edit "${number}" --body-file "${RUNNER_TEMP}/issue.md"
+            else
+              gh issue create --title "${TITLE}" --body-file "${RUNNER_TEMP}/issue.md"
+            fi
+            rm -f "${RUNNER_TEMP}/issue.md"
+          fi
+
+      - name: Comment the result on the merged PR
+        if: github.event_name == 'push'
+        continue-on-error: true
+        env:
+          SHA: ${{ github.sha }}
+          HEADING: ${{ steps.decide.outputs.heading }}
+        run: |
+          pr="$(gh api "repos/${GH_REPO}/commits/${SHA}/pulls" --jq '.[0].number // empty')"
+          if [[ -z "${pr}" ]]; then echo "no pull request for this commit"; exit 0; fi
+          {
+            echo "### envs/apps: ${HEADING}"
+            echo
+            if [[ -n "${SUMMARY}" ]]; then base64 -d <<<"${SUMMARY}"; else echo "No summary: see the run."; fi
+            echo
+            echo "Run: ${RUN_URL}"
+          } > "${RUNNER_TEMP}/comment.md"
+          gh pr comment "${pr}" --body-file "${RUNNER_TEMP}/comment.md"
+          rm -f "${RUNNER_TEMP}/comment.md"
+
+  apply-prod:
+    name: Apply envs/prod
+    needs: [plan-apps, plan-prod, apply-apps]
+    if: github.ref == 'refs/heads/main' && vars.APPLY_ENABLED == 'true' && !cancelled() && needs.plan-prod.result == 'success' && needs.plan-prod.outputs.uploaded == 'true' && (needs.plan-apps.result == 'success' || needs.plan-apps.result == 'skipped') && (needs.apply-apps.outputs.result == 'applied' || needs.apply-apps.outputs.result == 'superseded' || needs.apply-apps.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: infra-apply-prod
+    permissions:
+      contents: read
+      id-token: write
+      actions: write
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+      superseded_by: ${{ steps.superseded.outputs.by }}
+      summary: ${{ steps.encode.outputs.summary }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check out this run's commit
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          git checkout --quiet --detach "${SHA}"
+          if [[ "$(git rev-parse HEAD)" != "${SHA}" ]]; then echo "::error::HEAD is not this run's commit; nothing is applied"; exit 1; fi
+
+      - name: Check that no later commit on main supersedes this apply
+        id: superseded
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          scripts/ci-superseded.sh prod "${SHA}" origin/main
+
+      - name: Note when apps was superseded
+        if: steps.superseded.outputs.superseded == 'false' && needs.apply-apps.outputs.result == 'superseded'
+        env:
+          BY: ${{ needs.apply-apps.outputs.superseded_by }}
+        run: |
+          echo "::notice::apps was superseded by ${BY}; approve prod after that run has applied apps"
+          echo "apps was superseded by ${BY}; approve prod after that run has applied apps" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Check that the applier is configured
+        if: steps.superseded.outputs.superseded == 'false'
+        env:
+          APPLY_WIF_PROVIDER: ${{ secrets.APPLY_WIF_PROVIDER }}
+          APPLY_SA: ${{ secrets.APPLY_SA }}
+          TF_PROD_PROJECT_ID: ${{ secrets.TF_PROD_PROJECT_ID }}
+          TF_PROD_PROJECT_NUMBER: ${{ secrets.TF_PROD_PROJECT_NUMBER }}
+          TF_PROD_BILLING_ACCOUNT: ${{ secrets.TF_PROD_BILLING_ACCOUNT }}
+          TF_PROD_SERVICES: ${{ secrets.TF_PROD_SERVICES }}
+          TF_PROD_STATE_BUCKET: ${{ secrets.TF_PROD_STATE_BUCKET }}
+          TF_PROD_STATE_KMS_KEY_ID: ${{ secrets.TF_PROD_STATE_KMS_KEY_ID }}
+          TF_PROD_REGION: ${{ vars.TF_PROD_REGION }}
+          TF_PROD_NODE_LOCATIONS: ${{ vars.TF_PROD_NODE_LOCATIONS }}
+        run: |
+          missing=""
+          for name in APPLY_WIF_PROVIDER APPLY_SA TF_PROD_PROJECT_ID TF_PROD_PROJECT_NUMBER \
+            TF_PROD_BILLING_ACCOUNT TF_PROD_SERVICES \
+            TF_PROD_STATE_BUCKET \
+            TF_PROD_STATE_KMS_KEY_ID TF_PROD_REGION TF_PROD_NODE_LOCATIONS; do
+            if [[ -z "${!name}" ]]; then missing="${missing} ${name}"; fi
+          done
+          if [[ -n "${missing}" ]]; then
+            echo "::error::not configured:${missing} (APPLY_* are secrets of the environment infra-apply-prod); see docs/ci-identity-runbook.md"
+            echo "Not configured:${missing}" > "${RUNNER_TEMP}/summary.md"
+            exit 1
+          fi
+
+      - name: Download the encrypted plan
+        if: steps.superseded.outputs.superseded == 'false'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tfplan-prod-${{ github.run_id }}
+          path: ${{ runner.temp }}/artifact
+
+      - name: Install OpenTofu (the pinned release only)
+        if: steps.superseded.outputs.superseded == 'false'
+        run: |
+          scripts/tools.sh install tofu
+          echo "${GITHUB_WORKSPACE}/.tools/bin" >> "${GITHUB_PATH}"
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        if: steps.superseded.outputs.superseded == 'false'
+        with:
+          workload_identity_provider: ${{ secrets.APPLY_WIF_PROVIDER }}
+          service_account: ${{ secrets.APPLY_SA }}
+
+      - name: Init, apply and verify (summary only)
+        id: apply
+        if: steps.superseded.outputs.superseded == 'false'
+        env:
+          TF_VAR_project_id: ${{ secrets.TF_PROD_PROJECT_ID }}
+          TF_VAR_project_number: ${{ secrets.TF_PROD_PROJECT_NUMBER }}
+          TF_VAR_billing_account: ${{ secrets.TF_PROD_BILLING_ACCOUNT }}
+          TF_VAR_services: ${{ secrets.TF_PROD_SERVICES }}
+          TF_VAR_state_bucket: ${{ secrets.TF_PROD_STATE_BUCKET }}
+          TF_VAR_state_kms_key_id: ${{ secrets.TF_PROD_STATE_KMS_KEY_ID }}
+          TF_VAR_region: ${{ vars.TF_PROD_REGION }}
+          TF_VAR_node_locations: ${{ vars.TF_PROD_NODE_LOCATIONS }}
+          CI_PLAN_DIR: envs/prod
+          CI_MASK_JSON: TF_VAR_services
+          REDACT_WIF_PROVIDER: ${{ secrets.APPLY_WIF_PROVIDER }}
+          REDACT_SA: ${{ secrets.APPLY_SA }}
+          PLAN_SHA256: ${{ needs.plan-prod.outputs.sha256 }}
+        run: |
+          # shellcheck source=/dev/null
+          . scripts/lib-redact.sh
+          mask_json
+          log="${RUNNER_TEMP}/init.log"
+          if ! tofu -chdir="${CI_PLAN_DIR}" init -no-color -input=false > "${log}" 2>&1; then
+            echo "::error::tofu init failed; the full log is not published, only its error clauses follow"
+            error_clauses < "${log}" || true
+            echo "tofu init failed" > "${RUNNER_TEMP}/summary.md"
+            rm -f "${log}"
+            exit 5
+          fi
+          rm -f "${log}"
+          code=0
+          scripts/ci-apply.sh "${RUNNER_TEMP}/artifact/prod.tfplan" "${PLAN_SHA256}" "${RUNNER_TEMP}/summary.md" || code=$?
+          {
+            echo "### Apply of envs/prod"
+            echo
+            cat "${RUNNER_TEMP}/summary.md"
+          } >> "${GITHUB_STEP_SUMMARY}"
+          exit "${code}"
+
+      - name: Delete the artifact
+        if: steps.apply.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          NAME: tfplan-prod-${{ github.run_id }}
+        run: |
+          id="$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}/artifacts" --jq ".artifacts[] | select(.name == \"${NAME}\") | .id")" || id=""
+          if [[ -z "${id}" ]]; then echo "::warning::the plan artifact was not found, so it was not deleted"; exit 0; fi
+          gh api -X DELETE "repos/${GH_REPO}/actions/artifacts/${id}" > /dev/null || echo "::warning::deleting the plan artifact failed; it expires after 2 days"
+
+      - name: Record the apply result
+        id: result
+        if: always()
+        env:
+          APPLY: ${{ steps.apply.outcome }}
+          SUPERSEDED: ${{ steps.superseded.outputs.superseded }}
+          BY: ${{ steps.superseded.outputs.by }}
+        run: |
+          if [[ "${SUPERSEDED}" == "true" ]]; then
+            echo "superseded by ${BY}, a later change to envs/prod; its run plans this root (check that run's status)" > "${RUNNER_TEMP}/summary.md"
+            echo "result=superseded" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          case "${APPLY}" in
+            success) result=applied ;;
+            failure | cancelled) result=failed ;;
+            *) result=not-run ;;
+          esac
+          echo "result=${result}" >> "${GITHUB_OUTPUT}"
+
+      - name: Pass the summary to the report job
+        id: encode
+        if: always()
+        run: |
+          f="${RUNNER_TEMP}/summary.md"
+          [[ -s "${f}" ]] || echo "The job failed before the apply ran." > "${f}"
+          if [[ "$(wc -c < "${f}")" -gt 60000 ]]; then
+            { head -c 60000 "${f}"; printf '\n\n(truncated: the full summary is in the run)\n'; } > "${f}.cut"
+          else
+            cp "${f}" "${f}.cut"
+          fi
+          echo "summary=$(base64 -w0 "${f}.cut")" >> "${GITHUB_OUTPUT}"
+          rm -f "${f}.cut"
+
+      - name: Remove the plan and the summary files
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/artifact" "${RUNNER_TEMP}/summary.md" "${RUNNER_TEMP}/init.log"
+
+  report-prod:
+    name: Report the envs/prod apply
+    needs: apply-prod
+    if: ${{ always() && needs.apply-prod.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      JOB: ${{ needs.apply-prod.result }}
+      APPLY: ${{ needs.apply-prod.outputs.result }}
+      SUMMARY: ${{ needs.apply-prod.outputs.summary }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Decide what to report
+        id: decide
+        run: |
+          case "${APPLY}:${JOB}" in
+            applied:*) issue=close heading="applied and verified" ;;
+            superseded:*) issue=none heading="superseded by a later change to this root" ;;
+            failed:*) issue=open heading="apply failed" ;;
+            *:cancelled) issue=none heading="cancelled before the apply" ;;
+            not-run:*) issue=none heading="the apply did not run (configuration, download or setup failed)" ;;
+            :failure) issue=none heading="rejected, or the apply job did not start" ;;
+            *) echo "::error::unknown result ${APPLY:-none}/${JOB}"; exit 1 ;;
+          esac
+          echo "issue=${issue}" >> "${GITHUB_OUTPUT}"
+          echo "heading=${heading}" >> "${GITHUB_OUTPUT}"
+
+      - name: Open, update or close the apply issue
+        if: steps.decide.outputs.issue != 'none'
+        continue-on-error: true
+        env:
+          ISSUE: ${{ steps.decide.outputs.issue }}
+          TITLE: Apply failed in envs/prod
+        run: |
+          number="$(gh issue list --state open --author app/github-actions --limit 100 --json number,title \
+            --jq "[.[] | select(.title == \"${TITLE}\")][0].number // empty")"
+          if [[ "${ISSUE}" == "close" ]]; then
+            if [[ -n "${number}" ]]; then
+              gh issue close "${number}" --comment "Applied and verified in the latest run: ${RUN_URL}"
+            fi
+          else
+            {
+              echo "The approved apply of envs/prod failed. The summary lists counts, addresses and error headlines only, never values."
+              echo
+              if [[ -n "${SUMMARY}" ]]; then base64 -d <<<"${SUMMARY}"; else echo "No summary: see the run."; fi
+              echo
+              echo "Run: ${RUN_URL}"
+            } > "${RUNNER_TEMP}/issue.md"
+            if [[ -n "${number}" ]]; then
+              gh issue edit "${number}" --body-file "${RUNNER_TEMP}/issue.md"
+            else
+              gh issue create --title "${TITLE}" --body-file "${RUNNER_TEMP}/issue.md"
+            fi
+            rm -f "${RUNNER_TEMP}/issue.md"
+          fi
+
+      - name: Comment the result on the merged PR
+        if: github.event_name == 'push'
+        continue-on-error: true
+        env:
+          SHA: ${{ github.sha }}
+          HEADING: ${{ steps.decide.outputs.heading }}
+        run: |
+          pr="$(gh api "repos/${GH_REPO}/commits/${SHA}/pulls" --jq '.[0].number // empty')"
+          if [[ -z "${pr}" ]]; then echo "no pull request for this commit"; exit 0; fi
+          {
+            echo "### envs/prod: ${HEADING}"
+            echo
+            if [[ -n "${SUMMARY}" ]]; then base64 -d <<<"${SUMMARY}"; else echo "No summary: see the run."; fi
+            echo
+            echo "Run: ${RUN_URL}"
+          } > "${RUNNER_TEMP}/comment.md"
+          gh pr comment "${pr}" --body-file "${RUNNER_TEMP}/comment.md"
+          rm -f "${RUNNER_TEMP}/comment.md"

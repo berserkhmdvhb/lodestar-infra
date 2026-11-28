@@ -28,5 +28,6 @@ Part of the [operations runbook](README.md). Section numbers are the runbook's o
 | `kubectl` hangs or times out | wrong kubeconfig, or the node pool is scaled to 0 | `source ~/gke-setup.env`; `kubectl config current-context`; check the node count |
 | `tofu` reports an authentication or quota-project error | the ADC login expired or has no quota project | repeat 2.5 |
 | zsh: `bad pattern` / `command not found: #` on a comment | interactive zsh does not ignore `#` comments by default | `setopt interactive_comments`, or paste without the comments |
+| an `Apply` run fails, waits too long, is superseded, or leaves the state lock held | see the exit code and the summary of the run | [CI applies, section 6](ci-applies.md#6-failures) (failures), 5 (superseded and stale), 7 (force-unlock) |
 | `GraphQL: Could not resolve to a PullRequest with the number of N`, or `gh` acting on the wrong repository | `GH_REPO` from `~/gke-setup.env` names the template repository, and `gh` prefers it to the current directory | `unset GH_REPO`, or add `-R "<owner>/lodestar-infra"` to the command |
 

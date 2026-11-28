@@ -77,18 +77,14 @@ module "github_wif" {
   drift_environments         = ["dev", "qa"] # production moves to envs/prod
 }
 
-module "ci_planner" {
-  source = "../../modules/gcp-ci-planner"
+# The CI planner moved to bootstrap/ (imported there first). This forgets it here without destroying it:
+# the plan shows 0 to destroy and 12 to forget.
+removed {
+  from = module.ci_planner
 
-  project_id        = var.project_id
-  project_number    = var.project_number
-  github_repository = var.ci_github_repository
-  github_owner_id   = var.github_owner_id
-  github_repo_id    = var.ci_github_repo_id
-  sub_claim_prefix  = var.ci_sub_claim_prefix
-  state_bucket      = var.state_bucket
-  state_kms_key_id  = var.state_kms_key_id
-  billing_account   = var.billing_account
+  lifecycle {
+    destroy = false
+  }
 }
 
 module "secrets" {

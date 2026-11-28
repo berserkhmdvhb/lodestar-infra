@@ -14,6 +14,8 @@ locals {
     "secretmanager.googleapis.com",
   ]
 
+  # The custom role is defined in bootstrap/prod, so CI can grant it but never edit it. Its id has one source.
+  dns_connect_role_id = jsondecode(file("${path.module}/../../modules/gcp-gke-connect-role/role.json")).role_id
 }
 
 module "project" {
@@ -101,15 +103,6 @@ module "gke" {
   depends_on = [module.project]
 }
 
-# The custom role is created once, independent of the services, so adding or removing a service never moves it.
-module "connect_role" {
-  source = "../../modules/gcp-gke-connect-role"
-
-  project_id = var.project_id
-
-  depends_on = [module.project]
-}
-
 # One Workload Identity pool per service, all holding the one connect role.
 module "github_wif" {
   source   = "../../modules/gcp-github-wif"
@@ -125,28 +118,12 @@ module "github_wif" {
   environments               = ["production"]
   allowed_environment        = "production"
   deployer_account_ids       = { production = each.value.deployer_account_id }
-  deployer_cluster_role      = module.connect_role.role_name
+  deployer_cluster_role      = "projects/${var.project_id}/roles/${local.dns_connect_role_id}"
   create_custom_connect_role = false
   enable_previews            = false
   enable_drift               = true
   drift_environments         = ["production"]
   drift_account_ids          = { production = "gh-drift-${each.key}" } # 12 to 29 characters for a 3 to 20 character key
-
-  depends_on = [module.project]
-}
-
-module "ci_planner" {
-  source = "../../modules/gcp-ci-planner"
-
-  project_id        = var.project_id
-  project_number    = var.project_number
-  github_repository = var.ci_github_repository
-  github_owner_id   = var.ci_github_owner_id
-  github_repo_id    = var.ci_github_repo_id
-  sub_claim_prefix  = var.ci_sub_claim_prefix
-  state_bucket      = var.state_bucket
-  state_kms_key_id  = var.state_kms_key_id
-  billing_account   = var.billing_account
 
   depends_on = [module.project]
 }

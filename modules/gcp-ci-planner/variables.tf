@@ -48,8 +48,8 @@ variable "sub_claim_prefix" {
   description = "This repository's immutable OIDC subject prefix: repo:<owner>@<owner_id>/<repo>@<repo_id>. Never include a suffix."
 
   validation {
-    condition     = startswith(var.sub_claim_prefix, "repo:") && !endswith(var.sub_claim_prefix, ":") && !strcontains(var.sub_claim_prefix, ":environment")
-    error_message = "sub_claim_prefix must start with \"repo:\", not end with \":\" and not contain \":environment\"."
+    condition     = can(regex("^[A-Za-z0-9@:/._-]+$", var.sub_claim_prefix)) && startswith(var.sub_claim_prefix, "repo:") && !endswith(var.sub_claim_prefix, ":") && !strcontains(var.sub_claim_prefix, ":environment")
+    error_message = "sub_claim_prefix must start with \"repo:\", use only letters, digits and @ : / . _ -, not end with \":\" and not contain \":environment\"."
   }
 }
 
@@ -90,4 +90,10 @@ variable "provider_display_name" {
   type        = string
   description = "Display name of the planner OIDC provider."
   default     = "GitHub OIDC (infra CI)"
+}
+
+variable "admits_apply" {
+  type        = bool
+  description = "Also admit apply.yml on refs/heads/main with push or workflow_dispatch, as a second exact clause, and pin the subject to this provider's own two subjects. Pull request refs are never admitted for apply.yml."
+  default     = false
 }

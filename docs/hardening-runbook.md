@@ -90,6 +90,10 @@ rm -f envs/apps/hardening.tfplan
 
 ## 3. Apply the saved plan
 
+Once CI applies are live ([CI applies, rollout step 4](operations/ci-applies.md#step-4-the-first-real-run)), an
+`envs/apps` change like this one is a merge, then your approval of the run; until then the by-hand commands below
+stay valid.
+
 Before you apply: enabling Secrets encryption restarts the cluster control plane, and for a zonal cluster
 the control plane is unavailable during the restart. Running Pods keep serving, but `kubectl`, CI deploys,
 External Secrets syncs and autoscaling stop until it is back. Choose a quiet window and run no deploys (no

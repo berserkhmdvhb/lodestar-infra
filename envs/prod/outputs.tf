@@ -35,17 +35,6 @@ output "DRIFT_SA" {
   value       = { for k, m in module.github_wif : k => m.drift_service_accounts["production"] }
 }
 
-# CI identity of this repository for envs/prod: the secrets TF_PROD_CI_WIF_PROVIDER and TF_PROD_CI_SA.
-output "CI_WIF_PROVIDER" {
-  description = "Workload Identity provider full name for the production plan and drift jobs."
-  value       = module.ci_planner.ci_workload_identity_provider
-}
-
-output "CI_SERVICE_ACCOUNT" {
-  description = "Read-only planner service account e-mail."
-  value       = module.ci_planner.ci_service_account
-}
-
 output "CLOUDFLARED_TUNNEL_TOKEN_SECRET_ID" {
   description = "Secret Manager id of the production Cloudflare tunnel token (the value is added by hand)."
   value       = module.platform_secrets.secret_ids["cloudflared-tunnel-token"]

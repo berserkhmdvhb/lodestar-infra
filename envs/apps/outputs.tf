@@ -35,17 +35,6 @@ output "DRIFT_SA" {
   value       = module.github_wif.drift_service_accounts
 }
 
-# CI identity of this repository (docs/ci-identity-runbook.md): the secrets GCP_CI_WIF_PROVIDER and GCP_CI_SA.
-output "CI_WIF_PROVIDER" {
-  description = "Workload Identity provider full name for the plan and drift workflows."
-  value       = module.ci_planner.ci_workload_identity_provider
-}
-
-output "CI_SERVICE_ACCOUNT" {
-  description = "Read-only planner service account e-mail."
-  value       = module.ci_planner.ci_service_account
-}
-
 output "CLOUDFLARED_TUNNEL_TOKEN_SECRET_ID" {
   description = "Secret Manager id of the Cloudflare tunnel token (the value is added by hand)."
   value       = module.platform_secrets.secret_ids["cloudflared-tunnel-token"]

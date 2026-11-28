@@ -2,22 +2,30 @@
 
 The state bootstrap of the PRODUCTION project: the same `modules/gcp-state-backend` as [`../`](../README.md), in its
 own project, with its own bucket and its own KMS key, so production state never depends on the non-production
-project. It also enables the Cloud KMS, Cloud Storage, Service Usage and Cloud Resource Manager APIs there
-(4 `google_project_service` resources; the production env root bills requests to the project).
+project. It also enables the Cloud KMS, Cloud Storage, Service Usage, Cloud Resource Manager, IAM, IAM Credentials
+and STS APIs there (7 `google_project_service` resources; the production env root bills requests to the project, and
+the CI identities need the last three before `envs/prod` exists).
 
 What the bucket and key are (versioned, uniform access, public access prevention enforced, no retention policy, the
 key ring, key and bucket have `prevent_destroy`, `state_admins` get `roles/storage.objectAdmin` plus the key role) is
-described in the module's [README](../../modules/gcp-state-backend/README.md). Readers such as a CI planner are not
-granted here: the production env root grants its own planner access to the bucket and the key.
+described in the module's [README](../../modules/gcp-state-backend/README.md).
 
-Nothing in this repository applies anything automatically. You run every command below yourself, from the
-repository root.
+It also holds every CI identity of production (`ci.tf`), with their grants on this bucket and key, so no CI apply
+can change them: the read-only planner `tofu-planner`, the applier `tofu-applier` (with `enable_applier = true`) and
+the custom role `gkeDnsConnect` the deployers hold (defined here, so the applier can grant it but never edit it).
+Production is new, so these are plain creates; nothing is imported. The secrets:
+[`docs/ci-identity-runbook.md`](../../docs/ci-identity-runbook.md#9-production-planner); the CI apply flow:
+[`docs/operations/ci-applies.md`](../../docs/operations/ci-applies.md#step-5-production).
+
+CI never applies this root. You run every command below yourself, from the repository root.
 
 ## Prerequisites
 
 - OpenTofu 1.13.9 (`make tools` installs it into `./.tools/bin`).
 - Your own credentials: `gcloud auth application-default login`.
 - The production project, with billing on. Export `PROJECT_ID` as the production project id.
+- A project created through the API (not the console or gcloud) needs Service Usage first:
+  `gcloud services enable serviceusage.googleapis.com --project="${PROJECT_ID}"`.
 
 ## 1. Variables
 
@@ -26,7 +34,9 @@ cp bootstrap/prod/terraform.tfvars.example bootstrap/prod/terraform.tfvars
 ```
 
 The copy is git-ignored; never commit it. Set `project_id` to the production project and a globally unique
-`state_bucket_name` (not the one of `bootstrap/`).
+`state_bucket_name` (not the one of `bootstrap/`), plus `project_number`, `billing_account` and the four `ci_*`
+values; the [production runbook](../../docs/production-runbook.md#1-create-the-project-and-link-billing), step 1,
+writes the whole file, with `enable_applier` and `planner_admits_apply` set to `true`.
 
 ## 2. First apply (local state)
 

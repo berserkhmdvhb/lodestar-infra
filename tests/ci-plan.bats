@@ -7,6 +7,7 @@
 #               leaf: the Error line names every leaf of the fake services JSON
 #               sa: the Error line names REDACT_SA; nested: it names TF_VAR_nested, which contains the project id)
 #               show writes its plan text and Error line to STDERR, as the real tofu does
+#               api: a Google API headline with a resource path, an email, an IP and a numeric id after its first ": "
 #   TOFU_CODE   exit code of plan (default 2)
 #   TOFU_EMPTY  show answers a plan with no resource changes
 # Without -no-color the stub colours its error lines, so a missing flag shows up as an escape character.
@@ -35,6 +36,10 @@ if [[ "$args" == *" plan "* ]]; then
   if [[ "${TOFU_FAIL:-}" == leaf ]]; then err "denied for acme-SENTINEL/shop-SENTINEL, owner 424242 and prefix repo:acme-SENTINEL@424242/shop-SENTINEL@777"; exit 1; fi
   if [[ "${TOFU_FAIL:-}" == sa ]]; then err "denied for ${REDACT_SA}"; exit 1; fi
   if [[ "${TOFU_FAIL:-}" == nested ]]; then err "see ${TF_VAR_nested}"; exit 1; fi
+  if [[ "${TOFU_FAIL:-}" == api ]]; then
+    err "reading bucket: googleapi: Error 404: projects/SENTINEL-PATH/buckets/b not found for SENTINEL-MAIL@example.invalid at 192.0.2.77, id 98765432109"
+    exit 1
+  fi
   if [[ "${TOFU_FAIL:-}" == long ]]; then
     pad="$(printf 'x%.0s' $(seq 1 300))"
     err "${pad} ${TF_VAR_project_id} ${pad}"
@@ -48,6 +53,13 @@ if [[ "$args" == *" show "* ]]; then
   if [[ "${TOFU_FAIL:-}" == show ]]; then echo "  + name = SENTINEL-SHOW" >&2; err 'show failed' >&2; exit 1; fi
   if [[ -n "${TOFU_ADDR:-}" ]]; then
     printf '{"resource_changes":[{"address":"module.x.this[\\"%s:pull_request\\"]","change":{"actions":["create"]}},{"address":"module.x.that[\\"%s\\"]","change":{"actions":["update"]}}]}\n' "${TF_VAR_project_id}" "${REDACT_LEAF_1}"; exit 0
+  fi
+  if [[ -n "${TOFU_FORGET:-}" ]]; then
+    printf '{"resource_changes":[{"address":"module.ci_planner.google_service_account_iam_member.wif[\\"%s:pull_request\\"]","change":{"actions":["forget"]}}]}\n' "${TOFU_FORGET}"; exit 0
+  fi
+  if [[ -n "${TOFU_INJECT:-}" ]]; then
+    jq -n '{resource_changes: [{address: "module.x.this[\"##[warning]x ::stop-commands::x `<!-- ``` \n y&>\"]",
+      change: {actions: ["create"]}}]}'; exit 0
   fi
   if [[ -n "${TOFU_EMPTY:-}" ]]; then echo '{"resource_changes":[]}'; exit 0; fi
   cat <<'JSON'
@@ -79,8 +91,10 @@ STUB
   [ "$status" -eq 0 ]
   [ -z "$output" ]
   [ "$(sed -n 1p "$D/summary.md")" = "Plan: 1 to add, 1 to change, 1 to destroy, 1 to replace." ]
-  grep -qF -- '- `module.a.google_x.one`: create' "$D/summary.md"
-  grep -qF -- '- `module.b.google_y.three`: delete, create' "$D/summary.md"
+  [ "$(sed -n 3p "$D/summary.md")" = '```text' ]
+  grep -qxF -- '- module.a.google_x.one: create' "$D/summary.md"
+  grep -qxF -- '- module.b.google_y.three: delete, create' "$D/summary.md"
+  [ "$(tail -n 1 "$D/summary.md")" = '```' ]
   run ! grep -q 'five\|six' "$D/summary.md"
   run ! grep -q SENTINEL "$D/summary.md"
   grep -qx 'exitcode=2' "$GITHUB_OUTPUT"
@@ -139,6 +153,14 @@ STUB
   TOFU_FAIL=show run "$SCRIPT" "$D/summary.md"
   out="$output"
   grep -qF 'Error: show failed' <<<"$out"
+}
+
+@test "an API headline prints only its clause and its Error code" {
+  TOFU_FAIL=api run --separate-stderr "$SCRIPT" "$D/summary.md"
+  [ "$status" -eq 1 ]
+  [ -z "$stderr" ]
+  [ "$(grep -v '^::' <<<"$output")" = "Error: reading bucket (Error 404)" ]
+  for v in SENTINEL example.invalid 192.0.2.77 98765432109 projects/; do run ! grep -qF "$v" <<<"$output"; done
 }
 
 @test "REDACT_SA is replaced in an error line" {
@@ -213,7 +235,7 @@ JSON
   export TF_VAR_services="$(services_json)" CI_MASK_JSON=TF_VAR_services TOFU_ADDR=1
   run "$SCRIPT" "$D/summary.md"
   [ "$status" -eq 0 ]
-  grep -qF -- '- `module.x.this["***:pull_request"]`: create' "$D/summary.md"
+  grep -qxF -- '- module.x.this["***:pull_request"]: create' "$D/summary.md"
   run ! grep -q 'SENTINEL' "$D/summary.md"
 }
 
@@ -228,4 +250,58 @@ JSON
   run "$SCRIPT" "$D/summary.md"
   grep -qxF '::add-mask::my\.repo' <<<"$output"
   grep -qxF '::add-mask::my\\.repo' <<<"$output"
+}
+
+@test "with CI_PLAN_OUT and CI_PLAN_JSON the plan file and its JSON are kept there" {
+  CI_PLAN_OUT="$D/kept.tfplan" CI_PLAN_JSON="$D/kept.json" run "$SCRIPT" "$D/summary.md"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$D/kept.tfplan")" = opaque ]
+  jq -e '.resource_changes | length == 6' "$D/kept.json"
+  [ "$(sed -n 1p "$D/summary.md")" = "Plan: 1 to add, 1 to change, 1 to destroy, 1 to replace." ]
+  [ -z "$(find "$D" -maxdepth 1 -name 'ci-plan.*')" ]
+  run ! grep -q SENTINEL <<<"$output"
+}
+
+@test "an address with workflow commands, markdown and a newline is rendered harmlessly" {
+  TOFU_INJECT=1 run "$SCRIPT" "$D/summary.md"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  grep -qxF -- '- module.x.this["??[warning]x?::stop-commands::x????--???????y??"]: create' "$D/summary.md"
+  [ "$(grep -c '```' "$D/summary.md")" -eq 2 ]
+  run ! grep -q '##\|<\|&' "$D/summary.md"
+}
+
+@test "CI_PLAN_OUT and CI_PLAN_JSON must be absolute paths" {
+  CI_PLAN_OUT=rel.tfplan run "$SCRIPT" "$D/summary.md"
+  [ "$status" -eq 1 ]
+  grep -qF 'must be absolute paths' <<<"$output"
+  CI_PLAN_JSON=rel.json run "$SCRIPT" "$D/summary.md"
+  [ "$status" -eq 1 ]
+}
+
+@test "a state address holding the infra repo's subject prefix is redacted by REDACT_CI_SUB_CLAIM_PREFIX" {
+  prefix="repo:acme-SENTINEL@424242/infra-SENTINEL@777777"
+  export TOFU_FORGET="${prefix}" REDACT_CI_SUB_CLAIM_PREFIX="${prefix}" REDACT_CI_GITHUB_REPO_ID="777777"
+  run "$SCRIPT" "$D/summary.md"
+  [ "$status" -eq 0 ]
+  grep -qxF -- '- module.ci_planner.google_service_account_iam_member.wif["***:pull_request"]: forget' "$D/summary.md"
+  run ! grep -qF -- "${prefix}" "$D/summary.md"
+  run ! grep -q 'SENTINEL\|777777' "$D/summary.md"
+}
+
+@test "an empty REDACT_CI_* value is ignored: the summary is unchanged" {
+  run "$SCRIPT" "$D/summary.md"
+  [ "$status" -eq 0 ]
+  cp "$D/summary.md" "$D/want.md"
+  export REDACT_CI_SUB_CLAIM_PREFIX="" REDACT_CI_GITHUB_REPO_ID="" REDACT_CI_GITHUB_REPOSITORY=""
+  run "$SCRIPT" "$D/summary.md"
+  [ "$status" -eq 0 ]
+  cmp "$D/want.md" "$D/summary.md"
+  run ! grep -qF '***' "$D/summary.md"
+}
+
+@test "redact() ignores an empty REDACT_* value" {
+  . "$ROOT/scripts/lib-redact.sh"
+  [ "$(printf 'repo:x@1/y@2 line\n' | REDACT_CI_GITHUB_REPO_ID="" redact)" = 'repo:x@1/y@2 line' ]
+  [ "$(printf 'repo:x@1/y@2 line\n' | REDACT_CI_GITHUB_REPO_ID="2" redact)" = 'repo:x@1/y@*** line' ]
 }

@@ -82,13 +82,26 @@ slug() { tr 'A-Z' 'a-z' | sed -E 's/[`]//g; s/[^a-z0-9 _-]//g; s/ /-/g'; }
   run ! grep -nE '[0-9]{9,}|[A-Za-z0-9._-]+@[A-Za-z0-9-]+\.(com|org|net|io)|BEGIN .*PRIVATE|ghp_|gho_' "$DOC"
 }
 
-@test "the add-count arithmetic matches the L4.3 inventory of 51 for 2 services and 3 keys" {
-  [ "$((9 + 4 + 2 + 2 + 3 + 1 + 12 + 2 + 1))" -eq 36 ]
-  [ "$((36 + 6 * 2 + 3))" -eq 51 ]
-  [ "$((36 + 10 * 2 + 3))" -eq 59 ]
-  [ "$((36 + 10 * 3 + 4))" -eq 70 ]
-  grep -qF 'N = 36 + 10 * S + K' "$DOC"
-  grep -qF 'K = 4, so N = 36 + 30 + 4 = 70' "$DOC"
+@test "the add-count arithmetic matches the L4.3 inventory of 51 for 2 services and 3 keys, less the 13 moved to bootstrap/prod" {
+  [ "$((9 + 4 + 2 + 2 + 3 + 2 + 1))" -eq 23 ]
+  [ "$((23 + 13 + 6 * 2 + 3))" -eq 51 ]
+  [ "$((23 + 10 * 2 + 3))" -eq 46 ]
+  [ "$((23 + 10 * 3 + 4))" -eq 57 ]
+  grep -qF 'N = 23 + 10 * S + K' "$DOC"
+  grep -qF 'K = 4, so N = 23 + 30 + 4 = 57' "$DOC"
+  grep -qF '"$(( 23 + 10 * S + K ))"' "$DOC"
+}
+
+@test "the bootstrap/prod count: 7 APIs, 3 state, 12 planner, 1 custom role and 16 applier resources make 39" {
+  [ "$((7 + 3 + 12 + 1 + 16))" -eq 39 ]
+  grep -qF 'Plan: 39 to add, 0 to change, 0 to destroy.' "$DOC"
+  grep -qF 'Apply complete! Resources: 39 added, 0 changed, 0 destroyed.' "$DOC"
+  block="$(sed -n '/^cat > bootstrap\/prod\/terraform.tfvars <<EOF$/,/^EOF$/p' "$DOC")"
+  required="$(awk '/^variable "/ {n = $2; gsub(/"/, "", n); d = 0} /^  default / {d = 1} /^}/ && n != "" {if (!d) print n; n = ""}' "$ROOT/bootstrap/prod/variables.tf")"
+  [ "$(wc -l <<<"$required")" -ge 8 ]
+  for v in $required enable_applier planner_admits_apply; do
+    grep -qE "^${v} +=" <<<"$block" || { echo "the tfvars block lacks ${v}"; return 1; }
+  done
 }
 
 @test "the add-count awk groups a sample plan by module" {

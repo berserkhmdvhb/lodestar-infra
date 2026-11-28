@@ -13,6 +13,18 @@ What this does: gives this repository's CI a read-only, keyless identity, so tha
 Until you finish this runbook both workflows succeed without planning and write "CI identity not configured yet"
 to the job summary.
 
+**Where the identity lives.** Since task L5.3 the planner is defined in the bootstrap roots, next to the state
+backend: `bootstrap/ci.tf` for the `apps` project and `bootstrap/prod/ci.tf` for production. The env roots hold no CI
+identity and no grant on the state bucket or key, so no CI apply can change them. The bootstrap roots also hold the
+CI applier (section 10), and you apply them by hand.
+
+- **The `apps` project, where `envs/apps` created the planner first:** don't run sections 2 to 5. The planner moves
+  into `bootstrap/` by import, with nothing destroyed:
+  [CI applies, rollout step 2](operations/ci-applies.md#step-2-the-apps-project-by-hand). Sections 1, 6 and 7 still
+  apply, with the outputs read from `bootstrap/`.
+- **A project with no planner yet:** sections 1 to 7 create it in `bootstrap/`, with `import_ci_planner = false`.
+- **Production:** section 9.
+
 ## What the identity can and cannot do
 
 - A new pool `github-infra` and provider `lodestar-infra` (the pool of the application deploy workflows is not touched).
@@ -61,7 +73,8 @@ printf '%s\n' "${LODESTAR_SUB_PREFIX}"
 
 The identity only works if GitHub puts that form in the token. If the first CI run later fails with
 `iam.serviceAccounts.getAccessToken denied`, the repository still issues the plain `repo:<owner>/lodestar-infra`
-form: put that in `ci_sub_claim_prefix`, plan and apply again (see the troubleshooting index of the operations runbook).
+form. The bootstrap roots accept only the immutable form (a validation on `ci_sub_claim_prefix`), so switch the
+repository to immutable subjects rather than the value (see the troubleshooting index of the operations runbook).
 
 Save them:
 
@@ -71,20 +84,29 @@ grep -q '^export LODESTAR_REPO_ID=' ~/gke-setup.env || printf 'export LODESTAR_R
 grep -q '^export LODESTAR_SUB_PREFIX=' ~/gke-setup.env || printf 'export LODESTAR_SUB_PREFIX="%s"\n' "${LODESTAR_SUB_PREFIX}" >> ~/gke-setup.env
 ```
 
-## 2. Add the three variables
+## 2. Add the variables to the bootstrap
 
-Each line is appended only if its key is absent, so running the block twice is harmless (a second copy of a
+The planner's inputs go into `bootstrap/terraform.tfvars`. `GH_OWNER_ID` and `PROJECT_NUMBER` come from the env file;
+the billing account is copied from `envs/apps/terraform.tfvars`. `import_ci_planner = false` says there is no planner
+to import. Each line is appended only if its key is absent, so running the block twice is harmless (a second copy of a
 key fails every later plan with "Attribute redefined"):
 
 ```bash
-grep -q '^ci_github_repository ' envs/apps/terraform.tfvars || printf 'ci_github_repository = "%s"\n' "${LODESTAR_REPO}" >> envs/apps/terraform.tfvars
-grep -q '^ci_github_repo_id ' envs/apps/terraform.tfvars || printf 'ci_github_repo_id    = "%s"\n' "${LODESTAR_REPO_ID}" >> envs/apps/terraform.tfvars
-grep -q '^ci_sub_claim_prefix ' envs/apps/terraform.tfvars || printf 'ci_sub_claim_prefix  = "%s"\n' "${LODESTAR_SUB_PREFIX}" >> envs/apps/terraform.tfvars
-tofu fmt envs/apps/terraform.tfvars
+grep -q '^ci_github_repository ' bootstrap/terraform.tfvars || printf 'ci_github_repository = "%s"\n' "${LODESTAR_REPO}" >> bootstrap/terraform.tfvars
+grep -q '^ci_github_owner_id ' bootstrap/terraform.tfvars || printf 'ci_github_owner_id = "%s"\n' "${GH_OWNER_ID}" >> bootstrap/terraform.tfvars
+grep -q '^ci_github_repo_id ' bootstrap/terraform.tfvars || printf 'ci_github_repo_id = "%s"\n' "${LODESTAR_REPO_ID}" >> bootstrap/terraform.tfvars
+grep -q '^ci_sub_claim_prefix ' bootstrap/terraform.tfvars || printf 'ci_sub_claim_prefix = "%s"\n' "${LODESTAR_SUB_PREFIX}" >> bootstrap/terraform.tfvars
+grep -q '^project_number ' bootstrap/terraform.tfvars || printf 'project_number = "%s"\n' "${PROJECT_NUMBER}" >> bootstrap/terraform.tfvars
+grep -q '^billing_account ' bootstrap/terraform.tfvars || sed -n 's/^billing_account *= *"\(.*\)"$/billing_account = "\1"/p' envs/apps/terraform.tfvars | head -n 1 >> bootstrap/terraform.tfvars
+grep -q '^import_ci_planner ' bootstrap/terraform.tfvars || printf 'import_ci_planner = false\n' >> bootstrap/terraform.tfvars
+tofu fmt bootstrap/terraform.tfvars
+grep -c '= ""' bootstrap/terraform.tfvars
 ```
 
-`terraform.tfvars` is git-ignored: never commit it. If a key is already there with an old value, edit that line
-by hand: the block never overwrites.
+Expect: `0` (no empty value; `tofu fmt` may print the file name first). `terraform.tfvars` is git-ignored: never
+commit it. If a key is already there with an old value, edit that line by hand: the block never overwrites. The
+variable `ci_sub_claim_prefix` must equal the immutable form built from the three IDs, or the plan fails on its
+validation.
 
 ## 3. Plan
 
@@ -99,8 +121,8 @@ that is fine, because enabling an enabled API succeeds, so the apply is idempote
 
 ```bash
 git pull
-tofu -chdir=envs/apps init
-tofu -chdir=envs/apps plan -out=ci-identity.tfplan
+tofu -chdir=bootstrap init
+tofu -chdir=bootstrap plan -out=ci-identity.tfplan
 ```
 
 ## 4. Acceptance
@@ -126,13 +148,13 @@ The 12 adds, and nothing else:
 Two mechanical checks:
 
 ```bash
-tofu -chdir=envs/apps show -no-color ci-identity.tfplan | grep -nE 'must be replaced|-/\+|will be destroyed|will be updated|to change|to destroy'
+tofu -chdir=bootstrap show -no-color ci-identity.tfplan | grep -nE 'must be replaced|-/\+|will be destroyed|will be updated|to change|to destroy'
 ```
 
 Only the summary line (`... 0 to change, 0 to destroy.`) may match.
 
 ```bash
-tofu -chdir=envs/apps show -no-color ci-identity.tfplan | grep -E '^  # .* will be ' | sort
+tofu -chdir=bootstrap show -no-color ci-identity.tfplan | grep -E '^  # .* will be ' | sort
 ```
 
 Expect exactly 12 lines, all `will be created`, all starting with `module.ci_planner.`, matching the list above.
@@ -141,14 +163,14 @@ Expect exactly 12 lines, all `will be created`, all starting with `module.ci_pla
 
 > If the summary says anything but `12 to add, 0 to change, 0 to destroy`, if any other address appears, if
 > any line says `must be replaced` or `will be destroyed`, or if one of the three role lists differs: DO NOT
-> APPLY. Delete the plan file (`rm -f envs/apps/ci-identity.tfplan`), stop and paste the plan.
+> APPLY. Delete the plan file (`rm -f bootstrap/ci-identity.tfplan`), stop and paste the plan.
 
 ## 5. Apply
 
 ```bash
-tofu -chdir=envs/apps apply ci-identity.tfplan
-rm -f envs/apps/ci-identity.tfplan
-tofu -chdir=envs/apps plan
+tofu -chdir=bootstrap apply ci-identity.tfplan
+rm -f bootstrap/ci-identity.tfplan
+tofu -chdir=bootstrap plan
 ```
 
 The last command must print `No changes. Your infrastructure matches the configuration.`
@@ -158,11 +180,11 @@ enabled, the enablement has not propagated yet. Delete the plan file, wait, plan
 `Plan: 1 to add, 0 to change, 0 to destroy.`, only the billing member) and apply that file:
 
 ```bash
-rm -f envs/apps/ci-identity.tfplan
+rm -f bootstrap/ci-identity.tfplan
 sleep 180
-tofu -chdir=envs/apps plan -out=ci-identity-2.tfplan
-tofu -chdir=envs/apps apply ci-identity-2.tfplan
-rm -f envs/apps/ci-identity-2.tfplan
+tofu -chdir=bootstrap plan -out=ci-identity-2.tfplan
+tofu -chdir=bootstrap apply ci-identity-2.tfplan
+rm -f bootstrap/ci-identity-2.tfplan
 ```
 
 ## 6. Set the secrets without printing them
@@ -170,11 +192,11 @@ rm -f envs/apps/ci-identity-2.tfplan
 Each value is its own repository secret, so GitHub masks each one in every log. Nothing below prints a value.
 
 ```bash
-printf '%s' "$(tofu -chdir=envs/apps output -raw CI_WIF_PROVIDER)" | gh secret set GCP_CI_WIF_PROVIDER --repo "${LODESTAR_REPO}"
-printf '%s' "$(tofu -chdir=envs/apps output -raw CI_SERVICE_ACCOUNT)" | gh secret set GCP_CI_SA --repo "${LODESTAR_REPO}"
+printf '%s' "$(tofu -chdir=bootstrap output -raw ci_workload_identity_provider)" | gh secret set GCP_CI_WIF_PROVIDER --repo "${LODESTAR_REPO}"
+printf '%s' "$(tofu -chdir=bootstrap output -raw ci_service_account)" | gh secret set GCP_CI_SA --repo "${LODESTAR_REPO}"
 ```
 
-The other fourteen secrets come from `envs/apps/terraform.tfvars`. The function reads one key and pipes it to `gh`:
+The other eleven secrets come from `envs/apps/terraform.tfvars`. The function reads one key and pipes it to `gh`:
 
 ```bash
 set_secret() {
@@ -189,22 +211,18 @@ set_secret TF_GITHUB_REPOSITORY github_repository
 set_secret TF_GITHUB_OWNER_ID github_owner_id
 set_secret TF_GITHUB_REPO_ID github_repo_id
 set_secret TF_SUB_CLAIM_PREFIX sub_claim_prefix
-set_secret TF_CI_GITHUB_REPOSITORY ci_github_repository
-set_secret TF_CI_GITHUB_REPO_ID ci_github_repo_id
-set_secret TF_CI_SUB_CLAIM_PREFIX ci_sub_claim_prefix
 set_secret TF_STATE_BUCKET state_bucket
 set_secret TF_STATE_KMS_KEY_ID state_kms_key_id
 ```
 
-Check that all sixteen apps secrets exist (names only; once section 9 is done the list also holds the 12 `TF_PROD_*` secrets, 28 in total):
+Expect: one `Set Actions secret` line per secret. Removed secrets: `TF_CI_GITHUB_REPOSITORY`, `TF_CI_GITHUB_REPO_ID`, `TF_CI_SUB_CLAIM_PREFIX`, `TF_PROD_CI_GITHUB_REPOSITORY`, `TF_PROD_CI_GITHUB_OWNER_ID`, `TF_PROD_CI_GITHUB_REPO_ID` and `TF_PROD_CI_SUB_CLAIM_PREFIX` are no longer read by any gate or root. The three `TF_CI_*` still mask the planner's addresses (`REDACT_CI_*` in the apps jobs) while `envs/apps` state holds them; delete them after rollout step 2b, once no state address holds the prefix (`gh secret delete <name> -R "${LODESTAR_REPO}"`). Check that all thirteen apps secrets exist (names only; once section 9 is done the list also holds the 8 `TF_PROD_*` secrets, 21 in total):
 
 ```bash
 gh secret list --repo "${LODESTAR_REPO}" | cut -f1 | sort
 ```
 
-Expect these 16 names (plus the `TF_PROD_*` ones after section 9): `GCP_CI_SA`, `GCP_CI_WIF_PROVIDER`, `TF_BILLING_ACCOUNT`, `TF_BUDGET_DISPLAY_NAME`,
-`TF_BUDGET_ID`, `TF_CI_GITHUB_REPO_ID`, `TF_CI_GITHUB_REPOSITORY`, `TF_CI_SUB_CLAIM_PREFIX`,
-`TF_GITHUB_OWNER_ID`, `TF_GITHUB_REPO_ID`, `TF_GITHUB_REPOSITORY`, `TF_PROJECT_ID`, `TF_PROJECT_NUMBER`,
+Expect these 13 names (plus the `TF_PROD_*` ones after section 9): `GCP_CI_SA`, `GCP_CI_WIF_PROVIDER`, `TF_BILLING_ACCOUNT`, `TF_BUDGET_DISPLAY_NAME`,
+`TF_BUDGET_ID`, `TF_GITHUB_OWNER_ID`, `TF_GITHUB_REPO_ID`, `TF_GITHUB_REPOSITORY`, `TF_PROJECT_ID`, `TF_PROJECT_NUMBER`,
 `TF_STATE_BUCKET`, `TF_STATE_KMS_KEY_ID`, `TF_SUB_CLAIM_PREFIX`.
 
 If a secret is wrong, run `set_secret` for it again. Never set a secret with `echo`.
@@ -220,7 +238,7 @@ gh variable list --repo "${LODESTAR_REPO}"
 ```
 
 Expect exactly these 2 variables, `TF_REGION` and `TF_ZONE`, with your region and zone. The workflows check all
-18 values (16 secrets and 2 variables) and skip the plan with the "not configured yet" notice if one is missing.
+15 values (13 secrets and 2 variables) and skip the plan with the "not configured yet" notice if one is missing.
 
 ## 7. First run
 
@@ -238,12 +256,13 @@ shows its plan summary in the job summary of the `Plan` workflow (the apps job; 
 
 ## 8. Rollback
 
-- Remove the `ci_planner` module call, its three variables, the two outputs and the three tfvars lines. Plan: only
-  destroys of the 11 CI-only resources above (the one allowed destroy case; anything else is a stop), then apply.
-- Delete the 2 variables and the 16 secrets:
+- In `bootstrap/`: remove the `ci_planner` module call (and the `applier` call, which depends on it) from `ci.tf`,
+  the import blocks of `imports.tf` and the two `ci_*` outputs. Plan: only destroys under `module.ci_planner` (and
+  `module.applier[0]`) (the one allowed destroy case; anything else is a stop), then apply, by hand.
+- Delete the 2 variables and the 13 secrets:
 
 ```bash
-for name in GCP_CI_SA GCP_CI_WIF_PROVIDER TF_BILLING_ACCOUNT TF_BUDGET_DISPLAY_NAME TF_BUDGET_ID TF_CI_GITHUB_REPO_ID TF_CI_GITHUB_REPOSITORY TF_CI_SUB_CLAIM_PREFIX TF_GITHUB_OWNER_ID TF_GITHUB_REPO_ID TF_GITHUB_REPOSITORY TF_PROJECT_ID TF_PROJECT_NUMBER TF_STATE_BUCKET TF_STATE_KMS_KEY_ID TF_SUB_CLAIM_PREFIX; do
+for name in GCP_CI_SA GCP_CI_WIF_PROVIDER TF_BILLING_ACCOUNT TF_BUDGET_DISPLAY_NAME TF_BUDGET_ID TF_GITHUB_OWNER_ID TF_GITHUB_REPO_ID TF_GITHUB_REPOSITORY TF_PROJECT_ID TF_PROJECT_NUMBER TF_STATE_BUCKET TF_STATE_KMS_KEY_ID TF_SUB_CLAIM_PREFIX; do
   gh secret delete "${name}" --repo "${LODESTAR_REPO}"
 done
 gh variable delete TF_REGION --repo "${LODESTAR_REPO}"
@@ -256,26 +275,23 @@ gh variable delete TF_ZONE --repo "${LODESTAR_REPO}"
 
 ## 9. Production planner
 
-`envs/prod` has its own read-only planner (its own pool, provider and service account in the production project),
-so nothing in the non-production project can read production state. The jobs `plan-prod` in `plan.yml` and
+Production has its own read-only planner (its own pool, provider and service account in the production project),
+defined in `bootstrap/prod/ci.tf`, so nothing in the non-production project can read production state. The jobs `plan-prod` in `plan.yml` and
 `drift-prod` in `drift.yml` use only the secrets and variable below. Until all of them exist the jobs succeed without
 planning and write "Production CI identity not configured yet" to the job summary. The pull-request job plans only
 when `envs/prod/`, `bootstrap/prod/`, `modules/`, `scripts/ci-plan.sh`, `scripts/ci-changed.sh` or `plan.yml` changed.
 
-Apply `envs/prod` first (its own runbook), then set these. Where each value comes from:
+Apply `bootstrap/prod` and `envs/prod` first ([production runbook](production-runbook.md), steps 2 and 3), then set
+these. Where each value comes from:
 
 | Name | Kind | Source |
 |---|---|---|
-| `TF_PROD_CI_WIF_PROVIDER` | secret | `envs/prod` output `CI_WIF_PROVIDER` |
-| `TF_PROD_CI_SA` | secret | `envs/prod` output `CI_SERVICE_ACCOUNT` |
+| `TF_PROD_CI_WIF_PROVIDER` | secret | `bootstrap/prod` output `ci_workload_identity_provider` |
+| `TF_PROD_CI_SA` | secret | `bootstrap/prod` output `ci_service_account` |
 | `TF_PROD_PROJECT_ID` | secret | `envs/prod/terraform.tfvars`, `project_id` |
 | `TF_PROD_PROJECT_NUMBER` | secret | tfvars, `project_number` |
 | `TF_PROD_BILLING_ACCOUNT` | secret | tfvars, `billing_account` |
 | `TF_PROD_SERVICES` | secret | tfvars, `services` as one compact JSON line (below) |
-| `TF_PROD_CI_GITHUB_REPOSITORY` | secret | tfvars, `ci_github_repository` |
-| `TF_PROD_CI_GITHUB_OWNER_ID` | secret | tfvars, `ci_github_owner_id` |
-| `TF_PROD_CI_GITHUB_REPO_ID` | secret | tfvars, `ci_github_repo_id` |
-| `TF_PROD_CI_SUB_CLAIM_PREFIX` | secret | tfvars, `ci_sub_claim_prefix` |
 | `TF_PROD_STATE_BUCKET` | secret | `bootstrap/prod` output `state_bucket` (also tfvars `state_bucket`) |
 | `TF_PROD_STATE_KMS_KEY_ID` | secret | `bootstrap/prod` output `kms_key_id` (also tfvars `state_kms_key_id`) |
 | `TF_PROD_REGION` | variable | tfvars, `region` (the region is not identifying) |
@@ -293,11 +309,11 @@ Set the two outputs without printing them. `GH_REPO` must be unset first, or `gh
 
 ```bash
 unset GH_REPO
-printf '%s' "$(tofu -chdir=envs/prod output -raw CI_WIF_PROVIDER)" | gh secret set TF_PROD_CI_WIF_PROVIDER -R "${LODESTAR_REPO}"
-printf '%s' "$(tofu -chdir=envs/prod output -raw CI_SERVICE_ACCOUNT)" | gh secret set TF_PROD_CI_SA -R "${LODESTAR_REPO}"
+printf '%s' "$(tofu -chdir=bootstrap/prod output -raw ci_workload_identity_provider)" | gh secret set TF_PROD_CI_WIF_PROVIDER -R "${LODESTAR_REPO}"
+printf '%s' "$(tofu -chdir=bootstrap/prod output -raw ci_service_account)" | gh secret set TF_PROD_CI_SA -R "${LODESTAR_REPO}"
 ```
 
-The string keys come from the tfvars file. The function reads one key and pipes it to `gh`:
+The string keys come from `envs/prod/terraform.tfvars`. The function reads one key and pipes it to `gh`:
 
 ```bash
 set_prod_secret() {
@@ -306,10 +322,6 @@ set_prod_secret() {
 set_prod_secret TF_PROD_PROJECT_ID project_id
 set_prod_secret TF_PROD_PROJECT_NUMBER project_number
 set_prod_secret TF_PROD_BILLING_ACCOUNT billing_account
-set_prod_secret TF_PROD_CI_GITHUB_REPOSITORY ci_github_repository
-set_prod_secret TF_PROD_CI_GITHUB_OWNER_ID ci_github_owner_id
-set_prod_secret TF_PROD_CI_GITHUB_REPO_ID ci_github_repo_id
-set_prod_secret TF_PROD_CI_SUB_CLAIM_PREFIX ci_sub_claim_prefix
 set_prod_secret TF_PROD_STATE_BUCKET state_bucket
 set_prod_secret TF_PROD_STATE_KMS_KEY_ID state_kms_key_id
 ```
@@ -342,7 +354,7 @@ gh secret list -R "${LODESTAR_REPO}" | cut -f1 | grep '^TF_PROD_' | sort
 gh variable list -R "${LODESTAR_REPO}" | cut -f1 | grep '^TF_PROD_'
 ```
 
-Expect 12 secrets and 2 variables.
+Expect 8 secrets and 2 variables.
 
 How the logs stay clean: every value is a secret, so GitHub masks it. For `TF_PROD_SERVICES` the job also parses the JSON
 with `jq` before any `tofu` command and registers every string and number in it with `::add-mask::`, plus the owner
@@ -368,7 +380,7 @@ read from the tfvars file and never printed; `grep -F -f` reads the patterns fro
 RUN_ID="$(gh run list --workflow drift.yml -R "${LODESTAR_REPO}" --limit 1 --json databaseId --jq '.[0].databaseId')"
 gh run view "${RUN_ID}" -R "${LODESTAR_REPO}" --log > "${TMPDIR:-/tmp}/prod-run.log"
 {
-  sed -n -e '/^region /d' -e 's/^[a-z_]* *= *"\([^"]\{3,\}\)"$/\1/p' envs/prod/terraform.tfvars
+  sed -n -e '/^region /d' -e 's/^[a-z_]* *= *"\([^"]\{3,\}\)"$/\1/p' envs/prod/terraform.tfvars bootstrap/prod/terraform.tfvars
   printf 'jsonencode(var.services)' | tofu -chdir=envs/prod console | jq -r . | jq -r '.. | strings | select(length > 2) | (., (select(test("^[^/]+/[^/]+$")) | split("/")[]))'
 } | grep -F -f - -c "${TMPDIR:-/tmp}/prod-run.log"
 rm -f "${TMPDIR:-/tmp}/prod-run.log"
@@ -382,10 +394,10 @@ and the scan above would not find the escaped one, so also run `grep -c` for eac
 
 ### Rollback of the production planner
 
-Delete the 12 secrets and the 2 variables:
+Delete the 8 secrets and the 2 variables:
 
 ```bash
-for name in TF_PROD_CI_WIF_PROVIDER TF_PROD_CI_SA TF_PROD_PROJECT_ID TF_PROD_PROJECT_NUMBER TF_PROD_BILLING_ACCOUNT TF_PROD_SERVICES TF_PROD_CI_GITHUB_REPOSITORY TF_PROD_CI_GITHUB_OWNER_ID TF_PROD_CI_GITHUB_REPO_ID TF_PROD_CI_SUB_CLAIM_PREFIX TF_PROD_STATE_BUCKET TF_PROD_STATE_KMS_KEY_ID; do
+for name in TF_PROD_CI_WIF_PROVIDER TF_PROD_CI_SA TF_PROD_PROJECT_ID TF_PROD_PROJECT_NUMBER TF_PROD_BILLING_ACCOUNT TF_PROD_SERVICES TF_PROD_STATE_BUCKET TF_PROD_STATE_KMS_KEY_ID; do
   gh secret delete "${name}" -R "${LODESTAR_REPO}"
 done
 gh variable delete TF_PROD_REGION -R "${LODESTAR_REPO}"
@@ -393,3 +405,25 @@ gh variable delete TF_PROD_NODE_LOCATIONS -R "${LODESTAR_REPO}"
 ```
 
 The production jobs then skip with the "not configured yet" notice.
+
+## 10. The CI applier: environment secrets
+
+CI applies (`apply.yml`) use a second identity per project, the applier `tofu-applier`, in its own pool
+`github-infra-apply`. It is defined next to the planner (`module "applier"` in `bootstrap/ci.tf` and
+`bootstrap/prod/ci.tf`, behind `enable_applier`), and it logs in only from `apply.yml` on `main`, in the GitHub
+environment `infra-apply-<root>`, after your approval. Its two values are secrets of that environment, not repository
+secrets, so only a job that passed the approval can read them:
+
+| Name | Environment | Source |
+|---|---|---|
+| `APPLY_WIF_PROVIDER` | `infra-apply-apps` | `bootstrap` output `applier_workload_identity_provider` |
+| `APPLY_SA` | `infra-apply-apps` | `bootstrap` output `applier_service_account` |
+| `APPLY_WIF_PROVIDER` | `infra-apply-prod` | `bootstrap/prod` output `applier_workload_identity_provider` |
+| `APPLY_SA` | `infra-apply-prod` | `bootstrap/prod` output `applier_service_account` |
+
+The commands, the environments (`scripts/github-settings.sh --apply`) and the order are in
+[CI applies, rollout step 2](operations/ci-applies.md#step-2-the-apps-project-by-hand) (`apps`) and
+[step 5](operations/ci-applies.md#step-5-production) (production). An apply job that says
+`not configured: APPLY_WIF_PROVIDER APPLY_SA (APPLY_* are secrets of the environment infra-apply-<root>)` stops before
+it logs in: set the two secrets, then start a new run. How approvals, dry runs and failures work:
+[CI applies](operations/ci-applies.md).
