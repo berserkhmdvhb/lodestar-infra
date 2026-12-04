@@ -106,6 +106,17 @@ variable "ci_github_owner_id" {
   description = "Numeric GitHub owner ID of this infrastructure repository (digits only)."
 }
 
+variable "ci_github_transfer_owner_id" {
+  type        = string
+  description = "Second numeric GitHub owner ID admitted while this repository moves to another owner (digits only). Empty means only ci_github_owner_id."
+  default     = ""
+
+  validation {
+    condition     = can(regex("^[0-9]*$", var.ci_github_transfer_owner_id))
+    error_message = "ci_github_transfer_owner_id must be empty or digits only."
+  }
+}
+
 variable "ci_github_repo_id" {
   type        = string
   description = "Numeric ID of this infrastructure repository (digits only)."

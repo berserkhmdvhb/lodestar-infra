@@ -6,7 +6,6 @@ mock_provider "google" {}
 variables {
   project_id          = "your-project-id"
   project_number      = "123456789012"
-  github_repository   = "example-owner/example-repo"
   github_owner_id     = "111111111"
   github_repo_id      = "222222222"
   sub_claim_prefix    = "repo:example-owner/example-repo"

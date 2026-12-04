@@ -86,10 +86,10 @@ PM="modules/gcp-ci-planner/main.tf"
 
 @test "the planner's call keeps today's inputs, and the applier is behind its flag" {
   grep -qE '^module "ci_planner" \{' "$B/ci.tf"
-  for s in 'github_repository = var.ci_github_repository' 'github_owner_id   = var.ci_github_owner_id' \
-    'github_repo_id    = var.ci_github_repo_id' 'sub_claim_prefix  = var.ci_sub_claim_prefix' \
-    'state_bucket      = module.state.state_bucket' 'state_kms_key_id  = module.state.kms_key_id' \
-    'billing_account   = var.billing_account' 'admits_apply      = var.planner_admits_apply'; do
+  for s in 'github_owner_id          = var.ci_github_owner_id' 'github_transfer_owner_id = var.ci_github_transfer_owner_id' \
+    'github_repo_id           = var.ci_github_repo_id' 'sub_claim_prefix         = var.ci_sub_claim_prefix' \
+    'state_bucket             = module.state.state_bucket' 'state_kms_key_id         = module.state.kms_key_id' \
+    'billing_account          = var.billing_account' 'admits_apply             = var.planner_admits_apply'; do
     grep -qF "  $s" "$B/ci.tf" || { echo "missing: $s"; false; }
   done
   grep -qF 'count  = var.enable_applier ? 1 : 0' "$B/ci.tf"

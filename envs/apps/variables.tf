@@ -22,14 +22,20 @@ variable "zone" {
   default     = "europe-west1-b"
 }
 
-variable "github_repository" {
-  type        = string
-  description = "The repository as owner/repo."
-}
-
 variable "github_owner_id" {
   type        = string
   description = "Numeric GitHub owner ID (digits only)."
+}
+
+variable "github_transfer_owner_id" {
+  type        = string
+  description = "Second numeric GitHub owner ID admitted while the repository moves to another owner (digits only). Empty means only github_owner_id."
+  default     = ""
+
+  validation {
+    condition     = can(regex("^[0-9]*$", var.github_transfer_owner_id))
+    error_message = "github_transfer_owner_id must be empty or digits only."
+  }
 }
 
 variable "github_repo_id" {
