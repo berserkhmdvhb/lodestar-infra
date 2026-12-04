@@ -919,24 +919,38 @@ The repository ID survives both a rename and a transfer; the owner ID changes on
     `attribute.repo_env = assertion.repository_id + '/' + assertion.environment`. Their members are
     `attribute.repo_env/<repo id>/<environment>`.
   - The planner's jobs run without an environment, so the planner maps `attribute.planner_repo =
-    assertion.repository_id` and binds `attribute.planner_repo/<repo id>`. It is a name of its own: the applier provider
-    shares the planner's pool and doesn't map it, so an applier token can't match the planner's member.
+    assertion.repository_id` and binds `attribute.planner_repo/<repo id>`. (The applier has a pool of its own,
+    `github-infra-apply`.)
   - The mappings use only documented CEL: field selection and `+` concatenation, as in Google's AWS mapping example. A
     token without an environment maps no `repo_env`, matches no member, and is refused.
 - **The conditions:**
   - **Owner:** the owner term accepts an optional second owner ID, for the transfer. With it set, the term is
     `assertion.repository_owner_id in ['<id>', '<transfer id>']`; unset, the term stays as it is.
   - **Repository ID:** unchanged.
-  - **The workflow pin** matches `^[^/]+/[^/]+/\.github/workflows/<file>@<ref>$`, with the same files and refs as today.
-    The repository is pinned by its ID; the path and ref are pinned by the pattern.
+  - **The workflow pin** has two parts:
+    - `assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/')`: the workflow file is this
+      repository's own. The repository ID belongs to the calling repository, while `job_workflow_ref` names a called
+      reusable workflow, which could live anywhere. Without this term, a branch could call another repository's
+      `deploy.yml@main` and receive the deploy account; the old name pin refused that. Both claims carry the current
+      name, so the term survives a rename and a transfer.
+    - `job_workflow_ref.matches('^[^/]+/[^/]+/\.github/workflows/<file>@<ref>$')`, with the same files and refs as
+      today.
+
+    Google documents `+` in mappings. If its API refuses `+` in a condition, the in-place update fails, the old
+    condition stays, and the fallback is to map `attribute.workflow_home` (`'self'` or `'other'`, computed with the same
+    `startsWith`) and check `attribute.workflow_home == 'self'` in the condition.
   - **The planner's subject term**
     (`assertion.sub in ['<prefix>:pull_request', '<prefix>:ref:refs/heads/main']`) becomes
     `assertion.sub.matches(':(pull_request|ref:refs/heads/main)$')`. It has the same meaning: a job with no
-    environment, on a pull request or on main. Its owner and repository part is already checked by the ID terms.
+    environment, on a pull request or on main. Its owner and repository part is already checked by the ID terms. It is
+    in the planner's condition in both modes (with and without `admits_apply`): the old subject members refused an
+    environment-bound job in `plan.yml` or `drift.yml`, and the single `planner_repo` member would not.
 - **Additive first.** The new members are added beside the subject members; nothing is destroyed in this phase. The
   subject members, the `sub_claim_prefix` inputs and the old owner ID go in L6.3, after the transfer.
 - **Sequencing:** L5.9 2a to 2c and L4.8's owner acceptance are applied before this phase merges. Their expected counts
-  assume the current modules.
+  assume the current modules and stay as they are. If 2c is still open when this phase merges, its count is 18 (the
+  planner's and the applier's members by ID). Production is built later, so its counts (L5.9 step 5,
+  `docs/production-runbook.md`) are the new modules' counts.
 
 ### Task L6.1: The modules
 **Files:** `modules/gcp-github-wif`, `modules/gcp-ci-planner`, `modules/gcp-ci-applier`: `main.tf`, `variables.tf`,
