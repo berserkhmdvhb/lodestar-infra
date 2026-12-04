@@ -267,13 +267,13 @@ run "subject_pattern_matches_only_jobs_without_an_environment" {
   command = plan
 
   assert {
-    condition = alltrue([for s in ["repo:o@1/r@2:pull_request", "repo:o@1/r@2:ref:refs/heads/main"] :
+    condition = alltrue([for s in ["repo:o@1/r@2:pull_request", "repo:o@1/r@2:ref:refs/heads/main", "repo:owner/name:pull_request"] :
       can(regex(regex("assertion\\.sub\\.matches\\('([^']+)'\\)", google_iam_workload_identity_pool_provider.ci.attribute_condition)[0], s))
     ])
     error_message = "a pull request job and a main job match"
   }
   assert {
-    condition = !anytrue([for s in ["repo:o@1/r@2:environment:pull_request", "repo:o@1/r@2:ref:refs/heads/feature", "repo:o@1/r@2:environment:x"] :
+    condition = !anytrue([for s in ["repo:o@1/r@2:environment:pull_request", "repo:o@1/r@2:ref:refs/heads/feature", "repo:o@1/r@2:environment:x", "repo:owner/name:environment:x"] :
       can(regex(regex("assertion\\.sub\\.matches\\('([^']+)'\\)", google_iam_workload_identity_pool_provider.ci.attribute_condition)[0], s))
     ])
     error_message = "an environment job, or any other ref, does not match"

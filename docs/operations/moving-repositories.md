@@ -20,8 +20,18 @@ plan is a stop.
 - Until your approved applies of step 2, the merge's own push run of `apply.yml` ends red on the `identity` and
   `privileged-iam` guards for `envs/apps` (and `envs/prod` when built), and `drift.yml` reports changes. Both are
   expected: the code is ahead of the live identities.
-- `APPLY_ENABLED` is as you left it. This page works with `true`, `plan` or unset; an applied `envs/*` root below is a
-  normal approved apply.
+- `APPLY_ENABLED` is as you left it, and the two values decide how `envs/apps` and `envs/prod` are applied below. With
+  `true`, by the CI dispatches of 2c, 2d and 8b (a normal approved apply). With `plan` or unset, `apply.yml` uploads no
+  plan to approve, so apply those roots locally, the way 2a does `bootstrap/` (the local block is in 2c). The note above
+  about the red push run applies with `true` or `plan`.
+- Run everything from this repository's root with the pinned tools first on the path, so `tofu` is the pinned version:
+
+```bash
+export PATH="${PWD}/.tools/bin:${PATH}"
+tofu version | head -n 1
+```
+
+Expect: the pinned OpenTofu version (as in [ci-applies.md](ci-applies.md)).
 
 🔍 The phase is in the checkout:
 
@@ -168,13 +178,26 @@ gh workflow run apply.yml -R "${LODESTAR_REPO}" -f root=apps -f mode=plan
 gh workflow run apply.yml -R "${LODESTAR_REPO}" -f root=apps -f mode=apply -f allow_identity_change=true -f allow_privileged_iam=true
 ```
 
+With `APPLY_ENABLED` at `plan` or unset, skip the second dispatch and apply by hand, as in 2a (the same `rm -f` after):
+
+```bash
+tofu -chdir=envs/apps init
+tofu -chdir=envs/apps plan -out=moving.tfplan
+tofu -chdir=envs/apps apply moving.tfplan
+rm -f envs/apps/moving.tfplan
+```
+
+Expect: `Plan: 5 to add, 3 to change, 0 to destroy.`, then `Apply complete! Resources: 5 added, 3 changed, 0 destroyed.`
+The expectations below are for the CI path.
+
 Expect: the first run's job `Plan envs/apps` shows `Plan: 5 to add, 3 to change, 0 to destroy.` and red guard hits for
 `identity` and `privileged-iam` only (no `destroy`). The second run lists `allow_identity_change` and
 `allow_privileged_iam` as used, then waits for your approval as in
 [ci-applies.md, section 2](ci-applies.md#2-approving-a-run-and-reading-the-summary); it ends with `Verify: No changes.`
 
 **2d. `envs/prod`, by CI,** when production is built: the same two dispatches with `root=prod`; expect the plan line of
-the table, the same guard hits (dry run red), and the approval after the real run.
+the table, the same guard hits (dry run red), and the approval after the real run. With `APPLY_ENABLED` at `plan` or
+unset: the 2c local block with `-chdir=envs/prod`.
 
 🔍 **Check after each:** each root's drift check is quiet (step 3).
 
@@ -248,6 +271,19 @@ Until now every login still matched its old subject member, so the step 3 checks
 is wrong. A rename changes the immutable subject (it carries the repository name), so after it **only the by-ID members
 can match**: this step is the real test of `attribute.planner_repo` and `attribute.repo_env`.
 
+🔍 No custom OIDC subject template anywhere (see the notes): neither the organization nor any repository. Run it here and
+again after the transfer, for each repository (`SERVICE_REPO` as in step 3):
+
+```bash
+unset GH_REPO
+ORG="lodestar-platform"
+for r in "${LODESTAR_REPO}" "${SERVICE_REPO}"; do gh api "repos/${r}/actions/oidc/customization/sub" --jq .use_default; done
+gh api "orgs/${ORG}/actions/oidc/customization/sub" > /dev/null 2>&1 && printf 'org template: SET\n' || printf 'org template: none\n'
+```
+
+Expect: `true` for each repository, then `org template: none` (the organization endpoint answers 404). A `false`, or
+`org template: SET`: stop, and reset the template to the default.
+
 ✏️ In Settings, General, rename the repository to a scratch name (`OWNER` is its current owner's login), then:
 
 ```bash
@@ -302,6 +338,8 @@ gh api "repos/${LODESTAR_REPO}/environments" --jq '.environments[].name'
 Expect: the same secrets (including `TF_GITHUB_TRANSFER_OWNER_ID`), variables and environments (`infra-apply-apps`,
 `infra-apply-prod` when built) as before. A missing one: stop and set it again.
 
+🔍 The template check of step 5 again, for each repository, with the new names. Expect: the same output.
+
 🔍 The step 3 checks again, with the new name: the `drift.yml` dispatch and a pull request plan, and the service
 repository's drift check. Expect: all green.
 
@@ -340,9 +378,12 @@ in-place condition updates (the owner term's two IDs change places), no member c
 
 Any add, destroy or replace is a stop. Then the step 3 checks once more.
 
-**8b. Each service's identities, after that service's repository has moved.** Repeat per service repository: move it
-(step 6 for that repository), then its own checks: its drift check as in step 3, and a deploy login if its deploys are on
-(a deploy run that reaches the cluster). Only when they pass, swap its identities:
+**8b. Each service's identities, after that service's repository has moved.** Repeat per service repository, in this
+order. First, before its move, a rename test as in step 5: rename the service repository to a scratch name, run its own
+drift check (its `drift.yml` dispatch, which logs in through the drift `repo_env` members) and a deploy login if its
+deploys are on (a deploy run that reaches the cluster), then rename it back. A rename leaves only the by-ID members able
+to match, so its deploy and drift members are proven before the real move. Then move it (step 6 for that repository),
+then its own checks again: its drift check as in step 3, and the deploy login. Only when they pass, swap its identities:
 
 - `envs/apps` (the template): in `envs/apps/terraform.tfvars` set `github_owner_id` to the organization's ID and
   `github_transfer_owner_id` to the old owner's; set the secrets `TF_GITHUB_OWNER_ID` and `TF_GITHUB_TRANSFER_OWNER_ID` to
@@ -359,8 +400,10 @@ the subject members, the old owner IDs, the `sub_claim_prefix` inputs and `githu
 
 ## 9. Notes
 
-- The organization must not set any custom OIDC subject template: the planner's term
-  (`assertion.sub.matches('^repo:[^:]+:(pull_request|ref:refs/heads/main)$')`) expects GitHub's `repo:<...>:<context>`
-  format, and a custom template makes the planner fail closed.
+- Neither the organization nor any repository may set a custom OIDC subject template, a repository-level
+  `use_default: false` included. The planner's term (`assertion.sub.matches('^repo:[^:]+:(pull_request|ref:refs/heads/main)$')`)
+  assumes GitHub's default or immutable format, `repo:<...>:<context>`. A template changes that format: depending on its
+  keys it could refuse every plan, and one with `repo` and `ref` keys gives `repo:o/r:ref:refs/heads/main`, which could
+  admit an environment-bound job on main. The check is in steps 5 and 7.
 - `TF_GITHUB_REPOSITORY` is not read by any workflow after this phase, and `TF_SUB_CLAIM_PREFIX` is read only until L6.3.
   You delete both secrets after L6.3; nothing here deletes a secret.

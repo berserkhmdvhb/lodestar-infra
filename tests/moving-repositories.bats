@@ -88,7 +88,7 @@ resources() { grep -cE "^resource \"$2\" \"$3\" \{" "$1"; }
   grep -qF '](moving-repositories.md)' "$ROOT/docs/operations/README.md"
   grep -qF 'TF_GITHUB_REPOSITORY' "$DOC"
   grep -qF 'TF_SUB_CLAIM_PREFIX' "$DOC"
-  grep -qF 'any custom OIDC subject template' "$DOC"
+  grep -qF 'custom OIDC subject template' "$DOC"
 }
 
 @test "CI dispatches carry the allow inputs the workflow defines, and the swap follows each repository's move" {
@@ -114,7 +114,13 @@ resources() { grep -cE "^resource \"$2\" \"$3\" \{" "$1"; }
   grep -qF "state list | grep -c '^module\\.ci_planner'" "$DOC"
   grep -qF 'rm -f bootstrap/moving.tfplan' "$DOC"
   grep -qF '[[ -f bootstrap/prod/terraform.tfvars ]]' "$DOC"
-  run ! grep -E "^printf 'ci_github_transfer|>> *envs/apps" <(grep -F 'printf' "$DOC" | grep -vF "printf '\\n")
+  grep -F "printf '" "$DOC" | grep -F '>> bootstrap/' | grep -vF "printf '\\nci_github_transfer" && return 1
+  grep -F "printf '" "$DOC" | grep -F '>> envs/apps' | grep -vF "printf '\\ngithub_transfer" && return 1
+  grep -qF 'export PATH="${PWD}/.tools/bin:${PATH}"' "$DOC"
+  grep -qF 'use_default' "$DOC"
+  b="$(grep -n '^\*\*8b\. ' "$DOC" | cut -d: -f1)"
+  sed -n "${b},\$p" "$DOC" | grep -qF 'a rename test as in step 5: rename the service repository'
+  true
   grep -qF 'Merge gate: L5.9 2a-2c ticked.' "$ROOT/docs/plans/2026-11-20-lodestar-infra-plan.md"
 }
 
