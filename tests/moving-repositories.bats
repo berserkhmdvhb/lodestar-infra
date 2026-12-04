@@ -1,0 +1,92 @@
+#!/usr/bin/env bats
+# docs/operations/moving-repositories.md against the code: its plan counts are derived from the modules and roots, the
+# transfer owner ID is wired in every root and every workflow job that sets the owner ID, the Actions allow-list is
+# what the workflows use, and the removed repository-name input is gone.
+
+bats_require_minimum_version 1.5.0
+
+setup() {
+  ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+  DOC="$ROOT/docs/operations/moving-repositories.md"
+}
+
+# usage: resources <file> <type> <name>: how many such resources the module declares
+resources() { grep -cE "^resource \"$2\" \"$3\" \{" "$1"; }
+
+@test "bootstrap counts: the planner's and the applier's member and provider" {
+  adds=$(( $(resources "$ROOT/modules/gcp-ci-planner/main.tf" google_service_account_iam_member wif_by_id) + $(resources "$ROOT/modules/gcp-ci-applier/main.tf" google_service_account_iam_member wif_by_id) ))
+  changes=$(( $(resources "$ROOT/modules/gcp-ci-planner/main.tf" google_iam_workload_identity_pool_provider ci) + $(resources "$ROOT/modules/gcp-ci-applier/main.tf" google_iam_workload_identity_pool_provider applier) ))
+  [ "$adds" -eq 2 ]
+  [ "$changes" -eq 2 ]
+  grep -qF "Plan: ${adds} to add, ${changes} to change, 0 to destroy." "$DOC"
+  grep -qF "Plan: 0 to add, ${changes} to change, 0 to destroy." "$DOC"
+  [ "$(grep -cF "Plan: ${adds} to add, ${changes} to change, 0 to destroy." "$DOC")" -ge 2 ]
+}
+
+@test "envs/apps counts: members per environment and per drift environment, providers main plus drift" {
+  envs="$(sed -n 's/^  environments = \[\(.*\)\]$/\1/p' "$ROOT/envs/apps/main.tf" | tr ',' '\n' | grep -c '"')"
+  drift="$(sed -n 's/^.*drift_environments *= *\[\(.*\)\].*$/\1/p' "$ROOT/envs/apps/main.tf" | tr ',' '\n' | grep -c '"')"
+  grep -qE 'enable_previews += false' "$ROOT/envs/apps/main.tf"
+  grep -qE 'enable_drift += true' "$ROOT/envs/apps/main.tf"
+  adds=$((envs + drift))
+  changes=$((1 + drift))
+  [ "$adds" -eq 5 ]
+  grep -qF "Plan: ${adds} to add, ${changes} to change, 0 to destroy." "$DOC"
+  grep -qF "Plan: 0 to add, ${changes} to change, 0 to destroy." "$DOC"
+}
+
+@test "envs/prod counts: per service one production member and one drift member, two providers" {
+  main="$ROOT/envs/prod/main.tf"
+  grep -qF 'environments               = ["production"]' "$main"
+  grep -qF 'drift_environments         = ["production"]' "$main"
+  grep -qE 'enable_previews += false' "$main"
+  grep -qF 'Plan: 2 * S to add, 2 * S to change, 0 to destroy.' "$DOC"
+  grep -qF 'Plan: 0 to add, 2 * S to change, 0 to destroy.' "$DOC"
+  s="$(grep -c '^    service_name ' "$ROOT/envs/prod/terraform.tfvars.example")"
+  grep -qF "(${s} * 2 and ${s} * 2" "$DOC" || grep -qF "($((s * 2)) and $((s * 2)) for two)" "$DOC"
+}
+
+@test "every root takes the transfer owner ID, empty or digits, and passes it on" {
+  for r in bootstrap bootstrap/prod; do
+    grep -A8 'variable "ci_github_transfer_owner_id"' "$ROOT/$r/variables.tf" | grep -qF 'default     = ""'
+    grep -A8 'variable "ci_github_transfer_owner_id"' "$ROOT/$r/variables.tf" | grep -qF '^[0-9]*$'
+    [ "$(grep -c 'github_transfer_owner_id *= var.ci_github_transfer_owner_id' "$ROOT/$r/ci.tf")" -eq 2 ]
+  done
+  grep -A8 'variable "github_transfer_owner_id"' "$ROOT/envs/apps/variables.tf" | grep -qF '^[0-9]*$'
+  grep -qE 'github_transfer_owner_id += var.github_transfer_owner_id' "$ROOT/envs/apps/main.tf"
+  grep -qF 'github_transfer_owner_id = optional(string, "")' "$ROOT/envs/prod/variables.tf" || grep -qE 'github_transfer_owner_id += optional\(string, ""\)' "$ROOT/envs/prod/variables.tf"
+  grep -qE 'github_transfer_owner_id += each.value.github_transfer_owner_id' "$ROOT/envs/prod/main.tf"
+}
+
+@test "every workflow step that sets a TF_VAR_*github_owner_id also sets the transfer ID from its secret" {
+  for w in plan drift apply; do
+    f="$ROOT/.github/workflows/$w.yml"
+    owners="$(grep -c 'TF_VAR_github_owner_id:' "$f")"
+    [ "$owners" -ge 1 ]
+    [ "$(grep -c 'TF_VAR_github_transfer_owner_id: ${{ secrets.TF_GITHUB_TRANSFER_OWNER_ID }}' "$f")" -eq "$owners" ]
+    # each owner line is directly followed by the transfer line
+    [ "$(grep -A1 'TF_VAR_github_owner_id:' "$f" | grep -c 'TF_VAR_github_transfer_owner_id:')" -eq "$owners" ]
+  done
+}
+
+@test "the repository-name input is gone from the modules, envs/apps and the workflows" {
+  run ! grep -rn 'TF_VAR_github_repository' "$ROOT/.github"
+  run ! grep -rnE 'variable "github_repository"|tflint-ignore: terraform_unused_declarations' "$ROOT/modules" "$ROOT/envs/apps"
+  run ! grep -rn 'github_repository' "$ROOT/modules" "$ROOT/envs/apps" --include=*.tf --include=*.hcl --include=*.example
+  run ! grep -rn 'github_repository *=' "$ROOT/bootstrap/ci.tf" "$ROOT/bootstrap/prod/ci.tf" "$ROOT/envs/prod/main.tf"
+}
+
+@test "the Actions allow-list of the runbook is what the workflows use" {
+  grep -h 'uses:' "$ROOT"/.github/workflows/*.yml | sed -E 's/^[[:space:]-]*uses:[[:space:]]*//; s/[[:space:]]*#.*//; s/@.*//' | grep -v '^\./' | sort -u | sed 's/$/@*/' > "$BATS_TEST_TMPDIR/want"
+  [ "$(wc -l < "$BATS_TEST_TMPDIR/want")" -ge 5 ]
+  awk '/^```text$/ { on = 1; next } /^```/ { on = 0 } on' "$DOC" > "$BATS_TEST_TMPDIR/have"
+  diff "$BATS_TEST_TMPDIR/want" "$BATS_TEST_TMPDIR/have"
+}
+
+@test "the runbook has its ten steps, in order, and an index entry" {
+  for n in 0 1 2 3 4 5 6 7 8 9; do grep -qE "^## ${n}\. " "$DOC" || { echo "missing step ${n}"; return 1; }; done
+  grep -qF '](moving-repositories.md)' "$ROOT/docs/operations/README.md"
+  grep -qF 'TF_GITHUB_REPOSITORY' "$DOC"
+  grep -qF 'TF_SUB_CLAIM_PREFIX' "$DOC"
+  grep -qF 'drops `context`' "$DOC"
+}

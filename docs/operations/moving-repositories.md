@@ -1,0 +1,305 @@
+# Operations: moving the repositories into the GitHub organization
+
+Part of the [operations runbook](README.md). The CI logins no longer depend on a repository's name or its owner: their
+IAM members are keyed on the repository ID, the workflow pin accepts any owner and name, and the owner term can hold two
+owner IDs for the move. This page is the owner's procedure for the move itself: this repository to the organization
+`lodestar-platform`, renamed `infra`. The reasons are in the plan, phase 6
+([`docs/plans/2026-11-20-lodestar-infra-plan.md`](../plans/2026-11-20-lodestar-infra-plan.md)).
+
+Conventions, as in [ci-applies.md](ci-applies.md): 🔍 read-only, ✏️ changes something, every block is followed by an
+`Expect` line, and commands are written for zsh (braced variables, `printf`, no comments in blocks). Run them from this
+repository's root, in the terminal that loads `~/gke-setup.env` (`LODESTAR_REPO`). `gh` must not see the template's
+`GH_REPO`, so each block that calls `gh` unsets it or passes `-R`. Nothing is destroyed at any step: a destroy in any
+plan is a stop.
+
+## 0. Preconditions
+
+- L5.9 steps 2a to 2c and L4.8's acceptance are applied ([ci-applies.md, section 9](ci-applies.md#9-the-rollout)).
+- The phase that adds these inputs and members is merged to `main`.
+- `APPLY_ENABLED` is as you left it. This page works with `true`, `plan` or unset; an applied `envs/*` root below is a
+  normal approved apply.
+
+🔍 The phase is in the checkout:
+
+```bash
+grep -c 'github_transfer_owner_id' bootstrap/variables.tf envs/apps/variables.tf envs/prod/variables.tf
+```
+
+Expect: three lines, each ending in a number above `0`.
+
+## 1. The organization's ID
+
+The ID goes into each root's untracked tfvars and into the repository secret `TF_GITHUB_TRANSFER_OWNER_ID`. It never goes
+into git.
+
+🔍 Read the ID (a public number):
+
+```bash
+unset GH_REPO
+ORG="lodestar-platform"
+ORG_ID="$(gh api "orgs/${ORG}" --jq .id)"
+printf '%s\n' "${ORG_ID}"
+```
+
+Expect: one number.
+
+✏️ Local files and one secret. `bootstrap/prod` and `envs/prod` only when production is built:
+
+```bash
+grep -q '^ci_github_transfer_owner_id ' bootstrap/terraform.tfvars || printf 'ci_github_transfer_owner_id = "%s"\n' "${ORG_ID}" >> bootstrap/terraform.tfvars
+grep -q '^ci_github_transfer_owner_id ' bootstrap/prod/terraform.tfvars || printf 'ci_github_transfer_owner_id = "%s"\n' "${ORG_ID}" >> bootstrap/prod/terraform.tfvars
+grep -q '^github_transfer_owner_id ' envs/apps/terraform.tfvars || printf 'github_transfer_owner_id = "%s"\n' "${ORG_ID}" >> envs/apps/terraform.tfvars
+printf '%s' "${ORG_ID}" | gh secret set TF_GITHUB_TRANSFER_OWNER_ID -R "${LODESTAR_REPO}"
+gh secret list -R "${LODESTAR_REPO}" | cut -f1 | grep -c '^TF_GITHUB_TRANSFER_OWNER_ID$'
+```
+
+Expect: `1`.
+
+The apps secret `TF_GITHUB_REPOSITORY` and its tfvars line `github_repository` are not read any more. Remove the tfvars
+line of `envs/apps` now, or every plan warns about an undeclared variable:
+
+✏️ Local file:
+
+```bash
+grep -v '^github_repository ' envs/apps/terraform.tfvars > envs/apps/terraform.tfvars.new
+mv envs/apps/terraform.tfvars.new envs/apps/terraform.tfvars
+grep -c '^github_repository ' envs/apps/terraform.tfvars
+```
+
+Expect: `0`.
+
+For `envs/prod`, each entry of `services` gets an optional field `github_transfer_owner_id` (default empty). Add it to
+every service entry of `envs/prod/terraform.tfvars` with an editor, set to the same organization ID, then re-set the
+`TF_PROD_SERVICES` secret with the command of the [CI identity runbook](../ci-identity-runbook.md) that sets it
+(`jsonencode(var.services)` through `jq -c` into `gh secret set`). The field is an optional string: empty or digits.
+
+🔍 The field reached the secret's source:
+
+```bash
+printf 'jsonencode(var.services)' | tofu -chdir=envs/prod console | jq -r . | jq -r 'to_entries[] | .key + " " + (.value.github_transfer_owner_id | length | tostring)'
+```
+
+Expect: one line per service, each ending in a number above `0`.
+
+## 2. The applies, before the transfer
+
+Order: `bootstrap/`, `bootstrap/prod/` (only when production is built), `envs/apps`, `envs/prod` (when built). Every root
+shows only **in-place provider updates** and **added members**. The counts, derived from the code:
+
+| Root | Changes (in place) | Adds | Plan line |
+| --- | --- | --- | --- |
+| `bootstrap/` | the planner's provider, and the applier's provider when `enable_applier` is `true` | the planner's member, and the applier's | `Plan: 2 to add, 2 to change, 0 to destroy.` (applier on; `1` and `1` with it off) |
+| `bootstrap/prod/` | the same | the same | `Plan: 2 to add, 2 to change, 0 to destroy.` (applier on) |
+| `envs/apps` | the main provider and the two drift providers (dev, qa) | one member per environment (dev, qa, production) and one per drift environment (dev, qa) | `Plan: 5 to add, 3 to change, 0 to destroy.` |
+| `envs/prod` | per service: the main provider and the drift provider | per service: the production member and the drift member | `Plan: 2 * S to add, 2 * S to change, 0 to destroy.` with S services (4 and 4 for two) |
+
+Any destroy, any replace, or any count other than the table's is a stop: do not apply, and compare the resource list
+with the plan.
+
+This first apply is also the first real check that Google accepts `+` and `startsWith` in an attribute condition. If the
+API refuses the update, the apply fails, the old condition stays and nothing breaks. Stop and use the fallback in the
+plan's phase 6 decisions: map `attribute.workflow_home` with the same `startsWith` and check it in the condition.
+
+**2a. `bootstrap/`, by hand.**
+
+✏️ (writes a saved plan; nothing changes in the cloud)
+
+```bash
+tofu -chdir=bootstrap init
+tofu -chdir=bootstrap plan -out=moving.tfplan
+tofu -chdir=bootstrap show -no-color moving.tfplan | grep -cE 'will be (destroyed|replaced)|must be replaced'
+tofu -chdir=bootstrap show -no-color moving.tfplan | grep -E 'will be (created|updated in-place)' | sed -E 's/^ *# //'
+```
+
+Expect: `Plan: 2 to add, 2 to change, 0 to destroy.`, then `0`, then four lines: the applier's and the planner's `wif_by_id`
+members `will be created`, and the two providers `will be updated in-place`.
+
+✏️ The apply:
+
+```bash
+tofu -chdir=bootstrap apply moving.tfplan
+tofu -chdir=bootstrap plan -detailed-exitcode
+```
+
+Expect: `Apply complete! Resources: 2 added, 2 changed, 0 destroyed.`, then `No changes.` (exit code `0`).
+
+🔍 **Check:** the planner still logs in. Do step 3 now if this is the only root built; otherwise after 2d.
+
+**2b. `bootstrap/prod/`, by hand,** when production is built: the same block with `-chdir=bootstrap/prod`; the same
+expect line.
+
+**2c. `envs/apps`, by CI.** Its secrets were set in step 1.
+
+✏️
+
+```bash
+unset GH_REPO
+gh workflow run apply.yml -R "${LODESTAR_REPO}" -f root=apps -f mode=plan
+```
+
+Expect: the job `Plan envs/apps` with `Plan: 5 to add, 3 to change, 0 to destroy.` and no destroy. Then approve a real run
+as in [ci-applies.md, section 2](ci-applies.md#2-approving-a-run-and-reading-the-summary) (`mode=apply`); it ends with
+`Verify: No changes.`
+
+**2d. `envs/prod`, by CI,** when production is built: the same with `root=prod`; expect the plan line of the table.
+
+🔍 **Check after each:** each root's drift check is quiet (step 3).
+
+## 3. Checks before the transfer
+
+🔍 A `drift.yml` dispatch logs in as the planner:
+
+```bash
+unset GH_REPO
+gh workflow run drift.yml -R "${LODESTAR_REPO}"
+sleep 20
+RUN_ID="$(gh run list --workflow drift.yml -R "${LODESTAR_REPO}" --limit 1 --json databaseId --jq '.[0].databaseId')"
+gh run watch "${RUN_ID}" -R "${LODESTAR_REPO}" --exit-status
+```
+
+Expect: the run ends green; the login step passes. A failure at the login step is a stop.
+
+🔍 A pull request whose plan job logs in: open a pull request that touches a file under `envs/` (a blank line in a
+comment), and read the check:
+
+```bash
+unset GH_REPO
+gh pr checks -R "${LODESTAR_REPO}"
+```
+
+Expect: `Plan envs/apps` is `pass`. Close the pull request unmerged.
+
+🔍 For the service repository, its own drift check (the template's `drift.yml`), with its repository in `SERVICE_REPO`:
+
+```bash
+unset GH_REPO
+SERVICE_REPO="paste-the-service-repository-as-owner-slash-name-here"
+gh workflow run drift.yml -R "${SERVICE_REPO}"
+sleep 20
+RUN_ID="$(gh run list --workflow drift.yml -R "${SERVICE_REPO}" --limit 1 --json databaseId --jq '.[0].databaseId')"
+gh run watch "${RUN_ID}" -R "${SERVICE_REPO}" --exit-status
+```
+
+Expect: the run ends green.
+
+## 4. The organization's Actions allow-list
+
+After the move, the organization's policy decides which actions run. An action missing from its allow-list fails the
+workflow. The external actions this repository uses, by `owner/repo` (and sub-path), as allow-list patterns:
+
+🔍
+
+```bash
+grep -h 'uses:' .github/workflows/*.yml | sed -E 's/^[[:space:]-]*uses:[[:space:]]*//; s/[[:space:]]*#.*//; s/@.*//' | grep -v '^\./' | sort -u | sed 's/$/@*/'
+```
+
+Expect: these seven lines (re-run the command when a workflow changes):
+
+```text
+actions/checkout@*
+actions/download-artifact@*
+actions/upload-artifact@*
+astral-sh/setup-uv@*
+github/codeql-action/upload-sarif@*
+google-github-actions/auth@*
+ossf/scorecard-action@*
+```
+
+Open the organization's Settings, Actions, General, and add every missing line to the allowed actions before the
+transfer. The service repository's actions are listed the same way from its own workflows.
+
+## 5. The transfer
+
+✏️ In the repository's Settings, General, Danger Zone, Transfer: choose the organization `lodestar-platform` and the new
+name `infra`. GitHub redirects the old address, and the repository ID does not change.
+
+Then update every local clone:
+
+```bash
+git remote set-url origin "git@github.com:lodestar-platform/infra.git"
+git remote -v | head -n 1
+```
+
+Expect: the new address.
+
+Set `LODESTAR_REPO` in `~/gke-setup.env` to `lodestar-platform/infra`. The template follows later, once its release App
+moves; see the platform design for its order.
+
+## 6. Checks after the transfer
+
+🔍 What came along:
+
+```bash
+unset GH_REPO
+LODESTAR_REPO="lodestar-platform/infra"
+gh secret list -R "${LODESTAR_REPO}" | cut -f1
+gh variable list -R "${LODESTAR_REPO}" | cut -f1
+gh api "repos/${LODESTAR_REPO}/environments" --jq '.environments[].name'
+```
+
+Expect: the same secrets (including `TF_GITHUB_TRANSFER_OWNER_ID`), variables and environments (`infra-apply-apps`,
+`infra-apply-prod` when built) as before. A missing one: stop and set it again.
+
+🔍 The step 3 checks again, with the new name: the `drift.yml` dispatch and a pull request plan, and the service
+repository's drift check. Expect: all green.
+
+## 7. The swap
+
+While the old owner's ID is `github_owner_id`, both owners are admitted. Now the organization's ID becomes the main one,
+and the old owner's ID is the transfer one until L6.3 removes the transition.
+
+✏️ The secret and the tfvars (`OLD_OWNER` is the login you transferred from):
+
+```bash
+unset GH_REPO
+OLD_OWNER="paste-the-old-owner-login-here"
+ORG_ID="$(gh api orgs/lodestar-platform --jq .id)"
+OLD_ID="$(gh api "users/${OLD_OWNER}" --jq .id)"
+printf '%s' "${ORG_ID}" | gh secret set TF_GITHUB_OWNER_ID -R "${LODESTAR_REPO}"
+printf '%s' "${OLD_ID}" | gh secret set TF_GITHUB_TRANSFER_OWNER_ID -R "${LODESTAR_REPO}"
+sed -i.bak -e "s/^ci_github_owner_id .*/ci_github_owner_id = \"${ORG_ID}\"/" -e "s/^ci_github_transfer_owner_id .*/ci_github_transfer_owner_id = \"${OLD_ID}\"/" bootstrap/terraform.tfvars bootstrap/prod/terraform.tfvars
+sed -i.bak -e "s/^github_owner_id .*/github_owner_id = \"${ORG_ID}\"/" -e "s/^github_transfer_owner_id .*/github_transfer_owner_id = \"${OLD_ID}\"/" envs/apps/terraform.tfvars
+rm -f bootstrap/terraform.tfvars.bak bootstrap/prod/terraform.tfvars.bak envs/apps/terraform.tfvars.bak
+grep -c "${ORG_ID}" bootstrap/terraform.tfvars envs/apps/terraform.tfvars
+```
+
+Expect: `1` for each file listed. The sub-claim prefix lines still carry the old owner until L6.3. For `envs/prod`, swap
+the two fields in every service entry by hand and re-set `TF_PROD_SERVICES` as in step 1.
+
+✏️ Apply in the order of step 2. Each plan shows only in-place condition updates of the same providers (the owner term's
+two IDs change places) and no member change:
+
+| Root | Plan line |
+| --- | --- |
+| `bootstrap/` | `Plan: 0 to add, 2 to change, 0 to destroy.` (applier on; `1` with it off) |
+| `bootstrap/prod/` | `Plan: 0 to add, 2 to change, 0 to destroy.` (applier on) |
+| `envs/apps` | `Plan: 0 to add, 3 to change, 0 to destroy.` |
+| `envs/prod` | `Plan: 0 to add, 2 * S to change, 0 to destroy.` |
+
+Any add, destroy or replace is a stop. Then the step 3 checks once more. L6.3 removes the transition: the subject
+members, the old owner ID and the `sub_claim_prefix` inputs.
+
+## 8. A rename test
+
+Proves that a rename does not break a login. Rename to a scratch name and back.
+
+✏️ In Settings, General, rename the repository to a scratch name, then:
+
+```bash
+unset GH_REPO
+SCRATCH_REPO="lodestar-platform/scratch-rename-test"
+gh workflow run drift.yml -R "${SCRATCH_REPO}"
+sleep 20
+RUN_ID="$(gh run list --workflow drift.yml -R "${SCRATCH_REPO}" --limit 1 --json databaseId --jq '.[0].databaseId')"
+gh run watch "${RUN_ID}" -R "${SCRATCH_REPO}" --exit-status
+```
+
+Expect: the run ends green (the step 3 checks, with the scratch name). Then rename the repository back to `infra` and run
+the same dispatch once more with `lodestar-platform/infra`.
+
+## 9. Notes
+
+- The organization must not get an OIDC subject template that drops `context` from the end of the subject: the planner's
+  condition reads it (`assertion.sub.matches(':(pull_request|ref:refs/heads/main)$')`).
+- `TF_GITHUB_REPOSITORY` is not read by any workflow after this phase, and `TF_SUB_CLAIM_PREFIX` is read only until L6.3.
+  You delete both secrets after L6.3; nothing here deletes a secret.

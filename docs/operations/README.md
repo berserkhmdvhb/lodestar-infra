@@ -41,6 +41,7 @@ them); this table says where each section lives.
 | 16. Appendix: pausing the cluster and other one-off commands | [gke.md](gke.md#16-appendix-pausing-the-cluster-and-other-one-off-commands) |
 | CI applies: approve, dry runs, failures, the rollout (its own sections 1 to 10) | [ci-applies.md](ci-applies.md#1-how-it-works) |
 | The CI applier's roles, per root | [ci-applier-roles.md](ci-applier-roles.md) |
+| Moving the repositories into the organization (transfer, rename, the checks) | [moving-repositories.md](moving-repositories.md) |
 
 Cloudflare: to be written from the owner's setup run.
 
