@@ -9,15 +9,14 @@ mock_provider "google" {
 }
 
 variables {
-  project_id        = "your-project-id"
-  project_number    = "123456789"
-  github_repository = "example-owner/example.repo"
-  github_owner_id   = "123"
-  github_repo_id    = "456"
-  sub_claim_prefix  = "repo:example-owner@123/example.repo@456"
-  state_bucket      = "your-state-bucket"
-  state_kms_key_id  = "projects/your-project-id/locations/europe-west1/keyRings/r/cryptoKeys/k"
-  billing_account   = "000000-000000-000000"
+  project_id       = "your-project-id"
+  project_number   = "123456789"
+  github_owner_id  = "123"
+  github_repo_id   = "456"
+  sub_claim_prefix = "repo:example-owner@123/example.repo@456"
+  state_bucket     = "your-state-bucket"
+  state_kms_key_id = "projects/your-project-id/locations/europe-west1/keyRings/r/cryptoKeys/k"
+  billing_account  = "000000-000000-000000"
 }
 
 run "condition_is_exact_and_escapes_the_repository_name" {
@@ -158,16 +157,6 @@ run "sub_claim_prefix_rejects_environment_suffix" {
   expect_failures = [var.sub_claim_prefix]
 }
 
-run "repository_name_rejects_quote" {
-  command = plan
-
-  variables {
-    github_repository = "example-owner/exa'mple"
-  }
-
-  expect_failures = [var.github_repository]
-}
-
 run "admits_apply_false_is_the_default_condition" {
   command = plan
 
@@ -233,7 +222,7 @@ run "no_condition_contains_the_repository_name" {
   }
 
   assert {
-    condition     = !strcontains(google_iam_workload_identity_pool_provider.ci.attribute_condition, "example.repo") && !strcontains(google_iam_workload_identity_pool_provider.ci.attribute_condition, "example\\\\.repo") && !strcontains(google_iam_workload_identity_pool_provider.ci.attribute_condition, var.github_repository)
+    condition     = !strcontains(google_iam_workload_identity_pool_provider.ci.attribute_condition, "example.repo") && !strcontains(google_iam_workload_identity_pool_provider.ci.attribute_condition, "example\\\\.repo")
     error_message = "the condition must not carry the repository name"
   }
 }

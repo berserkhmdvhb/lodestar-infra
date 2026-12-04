@@ -19,7 +19,7 @@ provider. One pool per trust boundary closes that.
 - `roles/storage.objectAdmin` on the state bucket (the lock), `roles/cloudkms.cryptoKeyEncrypterDecrypter` on the
   state key, and `billing_roles` (may be empty) on the billing account. Never Owner or Editor.
 
-Inputs: `project_id`, `project_number`, `github_repository`, `github_owner_id`, `github_repo_id`,
+Inputs: `project_id`, `project_number`, `github_owner_id`, `github_repo_id`,
 `sub_claim_prefix`, `root` (`apps` or `prod`), `project_roles`, `iam_admin_roles`, `grantable_roles`,
 `state_bucket`, `state_kms_key_id`, `billing_account`, `billing_roles`; optional `resource_conditions` (`{}`), `pool_id` (`github-infra-apply`), `pool_display_name` and
 `provider_id` (`lodestar-infra-apply-<root>`). Outputs: `applier_workload_identity_provider`,

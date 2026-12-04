@@ -13,18 +13,6 @@ variable "project_number" {
   }
 }
 
-# No condition uses the name any more (L6.1); kept until L6.2 removes the roots' plumbing.
-# tflint-ignore: terraform_unused_declarations
-variable "github_repository" {
-  type        = string
-  description = "This repository as owner/repo."
-
-  validation {
-    condition     = can(regex("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$", var.github_repository))
-    error_message = "github_repository must look like owner/repo and use only letters, digits, dot, underscore and hyphen."
-  }
-}
-
 variable "github_owner_id" {
   type        = string
   description = "Numeric GitHub owner ID (digits only)."

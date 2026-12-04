@@ -28,7 +28,7 @@ modifier): write `${VAR}:environment`.
 - `enable_drift`: per environment a provider `github-oidc-drift-<env>` (only `drift.yml` on `main`,
   environment `drift-<env>`) and a `gh-drift-<env>` reader holding only the connect role.
 
-Inputs: `project_id`, `project_number`, `github_repository`, `github_owner_id`, `github_repo_id`,
+Inputs: `project_id`, `project_number`, `github_owner_id`, `github_repo_id`,
 `sub_claim_prefix` (all required), `environments`, `pool_id`, `pool_display_name`, `provider_id`,
 `provider_display_name`, `deployer_cluster_role`, `create_custom_connect_role`, `enable_previews`,
 `enable_drift`, `allowed_environment` (also pins `assertion.environment` in the main provider; default

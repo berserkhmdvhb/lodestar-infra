@@ -9,12 +9,11 @@ mock_provider "google" {
 }
 
 variables {
-  project_id        = "your-project-id"
-  project_number    = "123456789"
-  github_repository = "example-owner/example-repo"
-  github_owner_id   = "123"
-  github_repo_id    = "456"
-  sub_claim_prefix  = "repo:example-owner@123/example-repo@456"
+  project_id       = "your-project-id"
+  project_number   = "123456789"
+  github_owner_id  = "123"
+  github_repo_id   = "456"
+  sub_claim_prefix = "repo:example-owner@123/example-repo@456"
 }
 
 run "condition_is_exact_and_has_both_ids" {
@@ -267,49 +266,6 @@ run "ids_must_be_digits" {
   expect_failures = [var.project_number, var.github_owner_id]
 }
 
-run "repository_must_look_like_owner_repo" {
-  command = plan
-
-  variables {
-    github_repository = "no-slash"
-  }
-
-  expect_failures = [var.github_repository]
-}
-
-run "repository_with_extra_slash_rejected" {
-  command = plan
-
-  variables {
-    github_repository = "a/b/c"
-  }
-
-  expect_failures = [var.github_repository]
-}
-
-run "underscore_repository_renders_unescaped" {
-  command = plan
-
-  variables {
-    github_repository = "example_owner/name_with_underscores"
-    enable_previews   = true
-    enable_drift      = true
-  }
-
-  assert {
-    condition     = google_iam_workload_identity_pool_provider.github.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(deploy|deploy-ops)\\\\.yml@refs/(heads/main|tags/v.*)$')"
-    error_message = "main condition must be byte-identical for a name without regex metacharacters"
-  }
-  assert {
-    condition     = google_iam_workload_identity_pool_provider.preview[0].attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='preview' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/preview\\\\.yml@refs/(pull/[0-9]+/merge|heads/main)$')"
-    error_message = "preview condition must be byte-identical for a name without regex metacharacters"
-  }
-  assert {
-    condition     = google_iam_workload_identity_pool_provider.drift["dev"].attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='drift-dev' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')"
-    error_message = "drift condition must be byte-identical for a name without regex metacharacters"
-  }
-}
-
 # L4.1: allowed_environment and deployer IDs. Defaults render today's exact values (also asserted above).
 run "defaults_have_no_environment_term_and_todays_deployer_ids" {
   command = plan
@@ -355,7 +311,6 @@ run "second_repository_gets_its_own_pool_and_condition" {
   command = plan
 
   variables {
-    github_repository    = "example-owner/other-repo"
     github_repo_id       = "789"
     sub_claim_prefix     = "repo:example-owner@123/other-repo@789"
     environments         = ["production"]
@@ -617,7 +572,7 @@ run "no_condition_contains_the_repository_name" {
       google_iam_workload_identity_pool_provider.github.attribute_condition,
       google_iam_workload_identity_pool_provider.preview[0].attribute_condition,
       google_iam_workload_identity_pool_provider.drift["dev"].attribute_condition,
-    ] : !strcontains(c, var.github_repository) && !strcontains(c, "example-repo")])
+    ] : !strcontains(c, "example-repo")])
     error_message = "no condition may carry the repository name"
   }
 }

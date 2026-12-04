@@ -15,20 +15,19 @@ mock_provider "google" {
 }
 
 variables {
-  project_id        = "your-project-id"
-  project_number    = "123456789"
-  github_repository = "example-owner/example.repo"
-  github_owner_id   = "123"
-  github_repo_id    = "456"
-  sub_claim_prefix  = "repo:example-owner@123/example.repo@456"
-  root              = "apps"
-  project_roles     = ["roles/compute.networkAdmin", "roles/container.admin"]
-  iam_admin_roles   = ["roles/resourcemanager.projectIamAdmin"]
-  grantable_roles   = { "roles/resourcemanager.projectIamAdmin" = ["roles/viewer", "roles/container.admin"] }
-  state_bucket      = "your-state-bucket"
-  state_kms_key_id  = "projects/your-project-id/locations/europe-west1/keyRings/r/cryptoKeys/k"
-  billing_account   = "000000-000000-000000"
-  billing_roles     = ["roles/billing.viewer"]
+  project_id       = "your-project-id"
+  project_number   = "123456789"
+  github_owner_id  = "123"
+  github_repo_id   = "456"
+  sub_claim_prefix = "repo:example-owner@123/example.repo@456"
+  root             = "apps"
+  project_roles    = ["roles/compute.networkAdmin", "roles/container.admin"]
+  iam_admin_roles  = ["roles/resourcemanager.projectIamAdmin"]
+  grantable_roles  = { "roles/resourcemanager.projectIamAdmin" = ["roles/viewer", "roles/container.admin"] }
+  state_bucket     = "your-state-bucket"
+  state_kms_key_id = "projects/your-project-id/locations/europe-west1/keyRings/r/cryptoKeys/k"
+  billing_account  = "000000-000000-000000"
+  billing_roles    = ["roles/billing.viewer"]
 }
 
 run "condition_is_exact_and_escapes_the_repository_name" {
@@ -656,7 +655,7 @@ run "no_condition_contains_the_repository_name" {
   command = plan
 
   assert {
-    condition     = !strcontains(google_iam_workload_identity_pool_provider.applier.attribute_condition, "example.repo") && !strcontains(google_iam_workload_identity_pool_provider.applier.attribute_condition, "example\\\\.repo") && !strcontains(google_iam_workload_identity_pool_provider.applier.attribute_condition, var.github_repository)
+    condition     = !strcontains(google_iam_workload_identity_pool_provider.applier.attribute_condition, "example.repo") && !strcontains(google_iam_workload_identity_pool_provider.applier.attribute_condition, "example\\\\.repo")
     error_message = "the condition must not carry the repository name"
   }
 }
