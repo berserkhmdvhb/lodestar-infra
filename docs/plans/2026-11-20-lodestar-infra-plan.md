@@ -878,7 +878,8 @@ with mock providers.
 
 ### Task L5.9: The owner's rollout (owner-run; ticked as each step is done)
 Per §5.12, from `docs/operations/ci-applies.md`:
-- [ ] **1. Phase 5 merged,** with `APPLY_ENABLED` unset.
+- [x] **1. Phase 5 merged,** with `APPLY_ENABLED` unset. *Executed (2026-11-28): squash-merged as 44abc02; the
+  post-merge Apply run skipped every job.*
 - [ ] **2a. `bootstrap/`, flags false:** 12 to import, 0 to add, 1 to change (`google_project_service.cloudbilling`:
   `disable_on_destroy` and `disable_dependent_services`, state only), 0 to destroy. Any create is a stop.
 - [ ] **2b. `envs/apps`:** the planner leaves the state, 0 to destroy, then `No changes`.
@@ -895,6 +896,101 @@ A whole-branch review on the most capable model and its single fix wave, a CI-pa
 actionlint and zizmor), the plan ticked, then the push and PR on the owner's approval.
 
 **Executed (2026-11-28):** the whole-branch review of 187f15a..ff01495 on the most capable model found no Critical, 1 Important (the bootstrap reminder missed bootstrap-only modules) and 6 Minor. One fix wave, bed43e4, fixed them all; it also reorders the apply job so every script runs from the approved commit, and turns an empty allowed list into `hasOnly(['none'])` with a lint step in 2c. Its scoped re-review: all addressed. The controller's CI-parity replay in a fresh clone (credentials blocked): fmt, validate, tflint, checkov (115/0), test (261/261), shellcheck, secrets and actions all green. gitleaks is clean on 41 commits, the authorship is noreply only, and no owner value appears in added lines. Waiting for the owner's approval to push and open the PR.
+
+## Phase 6: CI logins that survive a rename or a transfer (added 2026-12-04)
+
+The repositories move into the GitHub organization `lodestar-platform`, and their names lose the `lodestar` prefix. Today
+every CI login breaks when that happens. A rename on 2026-12-04 was rejected by the attribute condition, and the owner
+renamed the repository back.
+
+**Why logins break.** Each provider's condition checks the numeric owner and repository IDs, which is right. Two other
+parts carry names or the owner ID:
+- **The workflow pin** matches `job_workflow_ref` against `<owner>/<repo>/.github/workflows/…`, so the names are in it.
+- **The IAM members** are subjects. Both repositories use GitHub's immutable subject,
+  `repo:<owner>@<owner id>/<repo>@<repo id>:<context>`. It carries both names and the owner ID, so a rename or a transfer
+  changes every subject.
+
+The repository ID survives both a rename and a transfer; the owner ID changes on a transfer.
+
+**Decisions:**
+- **Members are keyed on the repository ID only**, as `principalSet://…/attribute.<name>/<value>` members on mapped
+  attributes:
+  - Providers whose jobs always run in a GitHub environment (deploy, preview, drift and the applier) map
+    `attribute.repo_env = assertion.repository_id + '/' + assertion.environment`. Their members are
+    `attribute.repo_env/<repo id>/<environment>`.
+  - The planner's jobs run without an environment, so the planner maps `attribute.planner_repo =
+    assertion.repository_id` and binds `attribute.planner_repo/<repo id>`. It is a name of its own: the applier provider
+    shares the planner's pool and doesn't map it, so an applier token can't match the planner's member.
+  - The mappings use only documented CEL: field selection and `+` concatenation, as in Google's AWS mapping example. A
+    token without an environment maps no `repo_env`, matches no member, and is refused.
+- **The conditions:**
+  - **Owner:** the owner term accepts an optional second owner ID, for the transfer. With it set, the term is
+    `assertion.repository_owner_id in ['<id>', '<transfer id>']`; unset, the term stays as it is.
+  - **Repository ID:** unchanged.
+  - **The workflow pin** matches `^[^/]+/[^/]+/\.github/workflows/<file>@<ref>$`, with the same files and refs as today.
+    The repository is pinned by its ID; the path and ref are pinned by the pattern.
+  - **The planner's subject term**
+    (`assertion.sub in ['<prefix>:pull_request', '<prefix>:ref:refs/heads/main']`) becomes
+    `assertion.sub.matches(':(pull_request|ref:refs/heads/main)$')`. It has the same meaning: a job with no
+    environment, on a pull request or on main. Its owner and repository part is already checked by the ID terms.
+- **Additive first.** The new members are added beside the subject members; nothing is destroyed in this phase. The
+  subject members, the `sub_claim_prefix` inputs and the old owner ID go in L6.3, after the transfer.
+- **Sequencing:** L5.9 2a to 2c and L4.8's owner acceptance are applied before this phase merges. Their expected counts
+  assume the current modules.
+
+### Task L6.1: The modules
+**Files:** `modules/gcp-github-wif`, `modules/gcp-ci-planner`, `modules/gcp-ci-applier`: `main.tf`, `variables.tf`,
+`outputs.tf`, `tests/*.tftest.hcl`.
+- [ ] A `github_transfer_owner_id` input in each module: a string, default `""`, validated as empty or digits.
+- [ ] The owner term, the workflow pins and the planner's subject term, as decided above, in every provider: the
+  deploy, preview and drift providers in `gcp-github-wif`, the planner's `ci` provider and the applier.
+- [ ] The mappings: `attribute.repo_env` on the deploy, preview, drift and applier providers; `attribute.planner_repo`
+  on the planner's provider. The existing mappings stay.
+- [ ] New `google_service_account_iam_member` resources beside each subject member, with the same keys and the same
+  role, and `principalSet` members built from the pool's name and the repository ID. The existing members are untouched.
+- [ ] **Tests:**
+  - every exact condition string updated;
+  - a run with `github_transfer_owner_id` set asserts the two-ID owner term;
+  - a run asserts that no condition contains the repository name;
+  - a run asserts each new member's exact `principalSet` string;
+  - the validation rejects a non-numeric transfer ID;
+  - `make check` passes.
+
+### Task L6.2: The roots, CI and the runbook
+**Files:** `bootstrap/`, `bootstrap/prod/`, `envs/apps/`, `envs/prod/` (variables, module calls, tests),
+`.github/workflows/{plan,drift,apply}.yml`, `docs/operations/` (a new page and its index entry), `tests/`.
+- [ ] Each root passes a transfer owner ID to its module calls. The name follows the root's existing pattern
+  (`ci_github_transfer_owner_id` in the bootstrap roots, `github_transfer_owner_id` in `envs/apps`, an optional field
+  of each service in `envs/prod`), with default `""`.
+- [ ] The workflows pass it from a new secret, `TF_GITHUB_TRANSFER_OWNER_ID`, beside every
+  `TF_VAR_*github_owner_id` line. Unset, the secret is an empty string and the conditions keep one owner.
+- [ ] An input that no longer feeds anything (for example a repository-name input used only by the old pins) is
+  removed, with its `TF_VAR_` lines, example tfvars and tests. Each removal is listed in the report.
+- [ ] **The runbook** `docs/operations/moving-repositories.md`:
+  - the owner sets the transfer ID in the untracked tfvars and in the secret;
+  - the apply order is `bootstrap/`, `bootstrap/prod/`, `envs/apps`, `envs/prod`, with each root's expected counts
+    (in-place provider updates and member adds, 0 to destroy);
+  - before the transfer: a `drift.yml` dispatch and a pull request plan still log in;
+  - the transfer itself, in the order the platform design gives: infra, then the template once its release App moves;
+  - after the transfer: the same checks, then the owner ID swapped (the organization's ID becomes `github_owner_id`)
+    and L6.3;
+  - a rename test: rename to a scratch name, run the checks, rename back.
+- [ ] `make check` passes, plus actionlint and zizmor on the changed workflows.
+
+### Task L6.3: Remove the transition (after the transfer)
+- [ ] The subject members, every `sub_claim_prefix` input and its secret, and `github_transfer_owner_id` removed. The
+  import blocks keyed by subject are removed too (they are in state since L5.9 2a).
+- [ ] The owner's apply shows only destroys of subject members and in-place condition updates.
+
+### Task L6.4: The owner's rollout (owner-run)
+- [ ] L6.1 and L6.2 merged after L5.9 2c, with `APPLY_ENABLED` as the owner left it.
+- [ ] The applies in the runbook's order, each with its expected counts.
+- [ ] The checks before the transfer, the transfer, the checks after it.
+- [ ] L6.3 merged and applied; the rename test.
+
+### Phase 6 close
+A whole-branch review on the most capable model and its single fix wave, a CI-parity replay (`make check`, actionlint,
+zizmor) with provider credentials blocked, the plan ticked, then the push and PR on the owner's approval.
 
 ## Carried from the setup-guide fixes (2026-11-25)
 
