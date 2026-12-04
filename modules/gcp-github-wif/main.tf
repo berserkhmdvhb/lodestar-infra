@@ -34,13 +34,13 @@ resource "google_iam_workload_identity_pool" "github" {
 
 # The conditions carry two backslashes (four in HCL source) before each literal dot: a CEL string, as Google keeps it.
 resource "google_iam_workload_identity_pool_provider" "github" {
-  # checkov:skip=CKV_GCP_125:the condition pins the immutable owner ID and repository ID plus the workflow file, which is stricter than the repository-name check
+  # checkov:skip=CKV_GCP_125:the condition pins the immutable owner ID and repository ID, a workflow file of the calling repository (startsWith on the repository claim) and the file and ref by pattern, which is stricter than the repository-name check
   project                            = var.project_id
   workload_identity_pool_id          = google_iam_workload_identity_pool.github.workload_identity_pool_id
   workload_identity_pool_provider_id = var.provider_id
   display_name                       = var.provider_display_name
   attribute_mapping                  = local.attribute_mapping
-  attribute_condition                = "${local.base_condition}${local.environment_term} && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(deploy|deploy-ops)\\\\.yml@refs/(heads/main|tags/v.*)$')"
+  attribute_condition                = "${local.base_condition}${local.environment_term} && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(deploy|deploy-ops)\\\\.yml@refs/(heads/main|tags/v.*)$')"
 
   oidc {
     issuer_uri = local.issuer_uri
@@ -97,7 +97,7 @@ resource "google_project_iam_member" "cluster" {
 
 # Optional: pull request previews (guide 12.5).
 resource "google_iam_workload_identity_pool_provider" "preview" {
-  # checkov:skip=CKV_GCP_125:the condition pins the immutable owner ID and repository ID plus the workflow file, which is stricter than the repository-name check
+  # checkov:skip=CKV_GCP_125:the condition pins the immutable owner ID and repository ID, a workflow file of the calling repository (startsWith on the repository claim) and the file and ref by pattern, which is stricter than the repository-name check
   count = var.enable_previews ? 1 : 0
 
   project                            = var.project_id
@@ -105,7 +105,7 @@ resource "google_iam_workload_identity_pool_provider" "preview" {
   workload_identity_pool_provider_id = "github-oidc-preview"
   display_name                       = "GitHub OIDC (previews)"
   attribute_mapping                  = local.attribute_mapping
-  attribute_condition                = "${local.base_condition} && assertion.environment=='preview' && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/preview\\\\.yml@refs/(pull/[0-9]+/merge|heads/main)$')"
+  attribute_condition                = "${local.base_condition} && assertion.environment=='preview' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/preview\\\\.yml@refs/(pull/[0-9]+/merge|heads/main)$')"
 
   oidc {
     issuer_uri = local.issuer_uri
@@ -148,7 +148,7 @@ resource "google_project_iam_member" "preview" {
 
 # Optional: live drift readers (guide 12.6), one provider and account per environment.
 resource "google_iam_workload_identity_pool_provider" "drift" {
-  # checkov:skip=CKV_GCP_125:the condition pins the immutable owner ID and repository ID plus the workflow file, which is stricter than the repository-name check
+  # checkov:skip=CKV_GCP_125:the condition pins the immutable owner ID and repository ID, a workflow file of the calling repository (startsWith on the repository claim) and the file and ref by pattern, which is stricter than the repository-name check
   for_each = local.drift_envs
 
   project                            = var.project_id
@@ -156,7 +156,7 @@ resource "google_iam_workload_identity_pool_provider" "drift" {
   workload_identity_pool_provider_id = "github-oidc-drift-${each.key}"
   display_name                       = "GitHub OIDC (drift ${each.key})"
   attribute_mapping                  = local.attribute_mapping
-  attribute_condition                = "${local.base_condition} && assertion.environment=='drift-${each.key}' && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')"
+  attribute_condition                = "${local.base_condition} && assertion.environment=='drift-${each.key}' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')"
 
   oidc {
     issuer_uri = local.issuer_uri

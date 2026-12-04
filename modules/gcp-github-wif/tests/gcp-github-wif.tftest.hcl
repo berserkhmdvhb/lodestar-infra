@@ -21,7 +21,7 @@ run "condition_is_exact_and_has_both_ids" {
   command = plan
 
   assert {
-    condition     = google_iam_workload_identity_pool_provider.github.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(deploy|deploy-ops)\\\\.yml@refs/(heads/main|tags/v.*)$')"
+    condition     = google_iam_workload_identity_pool_provider.github.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(deploy|deploy-ops)\\\\.yml@refs/(heads/main|tags/v.*)$')"
     error_message = "attribute condition must be the exact stored text"
   }
   assert {
@@ -143,7 +143,7 @@ run "previews_enabled" {
     condition = (
       google_iam_workload_identity_pool_provider.preview[0].workload_identity_pool_provider_id == "github-oidc-preview"
       && google_iam_workload_identity_pool_provider.preview[0].display_name == "GitHub OIDC (previews)"
-      && google_iam_workload_identity_pool_provider.preview[0].attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='preview' && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/preview\\\\.yml@refs/(pull/[0-9]+/merge|heads/main)$')"
+      && google_iam_workload_identity_pool_provider.preview[0].attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='preview' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/preview\\\\.yml@refs/(pull/[0-9]+/merge|heads/main)$')"
     )
     error_message = "preview provider and exact condition"
   }
@@ -180,7 +180,7 @@ run "drift_enabled" {
     condition = alltrue([for e, p in google_iam_workload_identity_pool_provider.drift :
       p.workload_identity_pool_provider_id == "github-oidc-drift-${e}"
       && p.display_name == "GitHub OIDC (drift ${e})"
-      && p.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='drift-${e}' && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')"
+      && p.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='drift-${e}' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')"
     ])
     error_message = "drift providers and exact conditions"
   }
@@ -297,15 +297,15 @@ run "underscore_repository_renders_unescaped" {
   }
 
   assert {
-    condition     = google_iam_workload_identity_pool_provider.github.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(deploy|deploy-ops)\\\\.yml@refs/(heads/main|tags/v.*)$')"
+    condition     = google_iam_workload_identity_pool_provider.github.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(deploy|deploy-ops)\\\\.yml@refs/(heads/main|tags/v.*)$')"
     error_message = "main condition must be byte-identical for a name without regex metacharacters"
   }
   assert {
-    condition     = google_iam_workload_identity_pool_provider.preview[0].attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='preview' && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/preview\\\\.yml@refs/(pull/[0-9]+/merge|heads/main)$')"
+    condition     = google_iam_workload_identity_pool_provider.preview[0].attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='preview' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/preview\\\\.yml@refs/(pull/[0-9]+/merge|heads/main)$')"
     error_message = "preview condition must be byte-identical for a name without regex metacharacters"
   }
   assert {
-    condition     = google_iam_workload_identity_pool_provider.drift["dev"].attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='drift-dev' && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')"
+    condition     = google_iam_workload_identity_pool_provider.drift["dev"].attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='drift-dev' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')"
     error_message = "drift condition must be byte-identical for a name without regex metacharacters"
   }
 }
@@ -335,7 +335,7 @@ run "production_provider_admits_only_the_production_environment" {
   }
 
   assert {
-    condition     = google_iam_workload_identity_pool_provider.github.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='production' && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(deploy|deploy-ops)\\\\.yml@refs/(heads/main|tags/v.*)$')"
+    condition     = google_iam_workload_identity_pool_provider.github.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='production' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(deploy|deploy-ops)\\\\.yml@refs/(heads/main|tags/v.*)$')"
     error_message = "exact condition with the environment term"
   }
   assert {
@@ -489,7 +489,7 @@ run "production_call_with_drift_on_production_passes_with_exact_identity" {
     error_message = "exactly one drift provider and reader"
   }
   assert {
-    condition     = google_iam_workload_identity_pool_provider.drift["production"].attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='drift-production' && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')"
+    condition     = google_iam_workload_identity_pool_provider.drift["production"].attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='drift-production' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')"
     error_message = "drift condition: this repository, drift-production, drift.yml on main"
   }
   assert {

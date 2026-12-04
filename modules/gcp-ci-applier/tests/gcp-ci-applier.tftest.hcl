@@ -35,7 +35,7 @@ run "condition_is_exact_and_escapes_the_repository_name" {
   command = plan
 
   assert {
-    condition     = google_iam_workload_identity_pool_provider.applier.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.event_name in ['push', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/apply\\\\.yml@refs/heads/main$')"
+    condition     = google_iam_workload_identity_pool_provider.applier.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.event_name in ['push', 'workflow_dispatch'] && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/apply\\\\.yml@refs/heads/main$')"
     error_message = "attribute condition must be the exact stored text, with the dots of the repository name escaped"
   }
   assert {

@@ -4,7 +4,7 @@ locals {
 
   owner_term = var.github_transfer_owner_id == "" ? "assertion.repository_owner_id=='${var.github_owner_id}'" : "assertion.repository_owner_id in ['${var.github_owner_id}', '${var.github_transfer_owner_id}']"
 
-  attribute_condition = "${local.owner_term} && assertion.repository_id=='${var.github_repo_id}' && assertion.event_name in ['push', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/apply\\\\.yml@refs/heads/main$')"
+  attribute_condition = "${local.owner_term} && assertion.repository_id=='${var.github_repo_id}' && assertion.event_name in ['push', 'workflow_dispatch'] && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/apply\\\\.yml@refs/heads/main$')"
 
   # Per IAM admin binding, the roles it may hand out, as a CEL list.
   # An empty list becomes ['none']: Google documents hasOnly() only with a list of role names, never an empty one, and
@@ -22,7 +22,7 @@ resource "google_iam_workload_identity_pool" "applier" {
 }
 
 resource "google_iam_workload_identity_pool_provider" "applier" {
-  # checkov:skip=CKV_GCP_125:the condition pins the immutable owner ID and repository ID plus the workflow file, which is stricter than the repository-name check
+  # checkov:skip=CKV_GCP_125:the condition pins the immutable owner ID and repository ID, a workflow file of the calling repository (startsWith on the repository claim) and the file and ref by pattern, which is stricter than the repository-name check
   project                            = var.project_id
   workload_identity_pool_id          = google_iam_workload_identity_pool.applier.workload_identity_pool_id
   workload_identity_pool_provider_id = local.provider_id

@@ -127,11 +127,11 @@ run "identity_wiring_per_service" {
   command = plan
 
   assert {
-    condition     = module.github_wif["web"].provider_attribute_condition == "assertion.repository_owner_id=='111111111' && assertion.repository_id=='222222222' && assertion.environment=='production' && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(deploy|deploy-ops)\\\\.yml@refs/(heads/main|tags/v.*)$')"
+    condition     = module.github_wif["web"].provider_attribute_condition == "assertion.repository_owner_id=='111111111' && assertion.repository_id=='222222222' && assertion.environment=='production' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(deploy|deploy-ops)\\\\.yml@refs/(heads/main|tags/v.*)$')"
     error_message = "web pool condition"
   }
   assert {
-    condition     = module.github_wif["site"].provider_attribute_condition == "assertion.repository_owner_id=='111111111' && assertion.repository_id=='444444444' && assertion.environment=='production' && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(deploy|deploy-ops)\\\\.yml@refs/(heads/main|tags/v.*)$')"
+    condition     = module.github_wif["site"].provider_attribute_condition == "assertion.repository_owner_id=='111111111' && assertion.repository_id=='444444444' && assertion.environment=='production' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(deploy|deploy-ops)\\\\.yml@refs/(heads/main|tags/v.*)$')"
     error_message = "site pool condition"
   }
   assert {
@@ -167,11 +167,11 @@ run "drift_identity_per_service" {
     error_message = "one drift reader per service"
   }
   assert {
-    condition     = module.github_wif["web"].drift_condition == { production = "assertion.repository_owner_id=='111111111' && assertion.repository_id=='222222222' && assertion.environment=='drift-production' && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')" }
+    condition     = module.github_wif["web"].drift_condition == { production = "assertion.repository_owner_id=='111111111' && assertion.repository_id=='222222222' && assertion.environment=='drift-production' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')" }
     error_message = "web drift condition admits only its repository, drift-production and drift.yml on main"
   }
   assert {
-    condition     = module.github_wif["site"].drift_condition == { production = "assertion.repository_owner_id=='111111111' && assertion.repository_id=='444444444' && assertion.environment=='drift-production' && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')" }
+    condition     = module.github_wif["site"].drift_condition == { production = "assertion.repository_owner_id=='111111111' && assertion.repository_id=='444444444' && assertion.environment=='drift-production' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')" }
     error_message = "site drift condition"
   }
   assert {

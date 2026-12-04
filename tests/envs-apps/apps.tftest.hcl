@@ -123,7 +123,7 @@ run "drift_readers_for_dev_and_qa_only" {
     error_message = "the exact drift-qa subject"
   }
   assert {
-    condition     = module.github_wif.drift_condition["dev"] == "assertion.repository_owner_id=='111111111' && assertion.repository_id=='222222222' && assertion.environment=='drift-dev' && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')"
+    condition     = module.github_wif.drift_condition["dev"] == "assertion.repository_owner_id=='111111111' && assertion.repository_id=='222222222' && assertion.environment=='drift-dev' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')"
     error_message = "the exact dev drift condition"
   }
 }

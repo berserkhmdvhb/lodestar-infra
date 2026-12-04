@@ -2,11 +2,11 @@ locals {
   pool_name = "projects/${var.project_number}/locations/global/workloadIdentityPools/${var.pool_id}"
 
   owner_term     = var.github_transfer_owner_id == "" ? "assertion.repository_owner_id=='${var.github_owner_id}'" : "assertion.repository_owner_id in ['${var.github_owner_id}', '${var.github_transfer_owner_id}']"
-  base_condition = "${local.owner_term} && assertion.repository_id=='${var.github_repo_id}'"
+  base_condition = "${local.owner_term} && assertion.repository_id=='${var.github_repo_id}' && assertion.sub.matches(':(pull_request|ref:refs/heads/main)$') && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/')"
   plan_clause    = "assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')"
 
-  # With admits_apply, two exact disjuncts, and the subject pinned to the planner's own two contexts (no environment).
-  attribute_condition = var.admits_apply ? "${local.base_condition} && assertion.sub.matches(':(pull_request|ref:refs/heads/main)$') && ((${local.plan_clause}) || (assertion.event_name in ['push', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/apply\\\\.yml@refs/heads/main$')))" : "${local.base_condition} && ${local.plan_clause}"
+  # With admits_apply, two exact disjuncts; the subject term (no environment) is in base_condition, for both modes.
+  attribute_condition = var.admits_apply ? "${local.base_condition} && ((${local.plan_clause}) || (assertion.event_name in ['push', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/apply\\\\.yml@refs/heads/main$')))" : "${local.base_condition} && ${local.plan_clause}"
 
   # Read-only project roles. serviceUsageConsumer is for user_project_override: requests are billed to the project.
   project_roles = toset([
@@ -25,7 +25,7 @@ resource "google_iam_workload_identity_pool" "ci" {
 }
 
 resource "google_iam_workload_identity_pool_provider" "ci" {
-  # checkov:skip=CKV_GCP_125:the condition pins the immutable owner ID and repository ID plus the workflow file, which is stricter than the repository-name check
+  # checkov:skip=CKV_GCP_125:the condition pins the immutable owner ID and repository ID, a workflow file of the calling repository (startsWith on the repository claim) and the file and ref by pattern, which is stricter than the repository-name check
   project                            = var.project_id
   workload_identity_pool_id          = google_iam_workload_identity_pool.ci.workload_identity_pool_id
   workload_identity_pool_provider_id = var.provider_id

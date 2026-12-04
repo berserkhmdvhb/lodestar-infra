@@ -464,7 +464,7 @@ tofu -chdir=bootstrap show -no-color ci-applier.tfplan | grep -E 'will be create
 tofu -chdir=bootstrap show -no-color ci-applier.tfplan | grep -E 'will be (updated in-place|destroyed)|must be replaced'
 ```
 
-Expect: `Plan: 17 to add, 1 to change, 0 to destroy.`, then `0` (every create is under `module.applier[0]`: the pool,
+Expect: `Plan: 16 to add, 1 to change, 0 to destroy.`, then `0` (every create is under `module.applier[0]`: the pool,
 the provider, the service account, 1 Workload Identity binding, 3 project roles, 6 conditioned IAM-admin roles, the
 state bucket grant, the state key grant and 1 billing role), then exactly one line,
 `# module.ci_planner.google_iam_workload_identity_pool_provider.ci will be updated in-place`. Stop on anything else.
@@ -499,7 +499,7 @@ rm -f bootstrap/ci-applier.tfplan
 tofu -chdir=bootstrap plan
 ```
 
-Expect: `Apply complete! Resources: 17 added, 1 changed, 0 destroyed.`, then `No changes.` A `SERVICE_DISABLED` or a
+Expect: `Apply complete! Resources: 16 added, 1 changed, 0 destroyed.`, then `No changes.` A `SERVICE_DISABLED` or a
 permission error right after: wait 2 to 3 minutes, plan into a new file and apply that.
 
 **2d. The environments and their secrets.** `scripts/github-settings.sh` creates `infra-apply-apps` and
@@ -616,11 +616,11 @@ before production gets an applier. Don't start step 5 without it.
 1. **`bootstrap/prod`** (production runbook step 2.1, with `enable_applier` and `planner_admits_apply` already `true`
    in its tfvars): first the region check of step 2c, in the production terminal, with `bootstrap/prod` in place of
    `bootstrap` and `TF_PROD_REGION` in place of `TF_REGION` (expect `region: same`; stop otherwise). Then
-   `Plan: 40 to add, 0 to change, 0 to destroy.`, all creates (computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses). Stop on anything else.
+   `Plan: 41 to add, 0 to change, 0 to destroy.`, all creates (computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses). Stop on anything else.
    Before the apply, lint its applier conditions as in step 2c (`-chdir=bootstrap/prod`, the saved plan's name);
    expect 6 lines, each ending in `: 0`, and stop otherwise.
 2. **`envs/prod`**, the first build, by hand (production runbook step 3): `Plan: N to add, 0 to change, 0 to destroy.`
-   with N from its step 3.3 (N = 23 + 10 * S + K, computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses), then `No changes.` Stop on any destroy or replace.
+   with N from its step 3.3 (N = 23 + 12 * S + K, computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses), then `No changes.` Stop on any destroy or replace.
 3. **The secrets:** the planner's `TF_PROD_*` secrets (production runbook step 4), and the applier's, in the
    production terminal:
 

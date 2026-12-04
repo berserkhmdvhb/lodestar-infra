@@ -30,7 +30,7 @@ name: Apply
 # Comments and issues come from comment-plan-<root> and report-<root>, which hold no cloud credential and run no
 # tofu; the jobs with id-token: write hold no write-scoped GitHub token except actions: write on the apply jobs.
 # Never on pull_request: the planner's and the applier's WIF conditions admit only push and workflow_dispatch of
-# this file on main, and the applier only the subject of its environment. Setup: docs/ci-identity-runbook.md.
+# this repository's apply.yml on main, and the applier only the subject of its environment. Setup: docs/ci-identity-runbook.md.
 on:
   push:
     branches: [main]
