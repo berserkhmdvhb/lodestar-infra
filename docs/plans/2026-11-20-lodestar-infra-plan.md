@@ -1028,6 +1028,26 @@ when every repository whose identity lives here has moved.
 A whole-branch review on the most capable model and its single fix wave, a CI-parity replay (`make check`, actionlint,
 zizmor) with provider credentials blocked, the plan ticked, then the push and PR on the owner's approval.
 
+**Executed (2026-12-04), for L6.1 and L6.2:** the whole-branch review of 44abc02..e23249d, on the most capable model, found
+no Critical and four Important issues:
+- the planner's subject term was unanchored (an environment named `pull_request` matched);
+- before the transfer, the by-ID members were never exercised;
+- the merge gate on L5.9 2a-2c was missing;
+- the module READMEs were stale.
+
+It also found seven Minor issues. One fix wave, 8bb3f0f, fixed them all plus the deferred minors it triaged as "fix before merge". Its scoped
+re-review: all addressed, no new breakage. A last scoped pass, 2236961, fixed the residuals:
+- a rename test before each service repository's move;
+- a check that no custom OIDC subject template exists;
+- both `APPLY_ENABLED` paths;
+- the pinned tools on PATH;
+- default-format subject samples in the pattern test.
+
+The CI-parity replay in a fresh clone at 8bb3f0f, with credentials blocked, passed: fmt, validate, tflint, checkov 115/0, tofu
+test, bats 272/272, shellcheck, gitleaks, actionlint and zizmor. `make check` passes again at 2236961. gitleaks is clean
+on the 15 commits, the authorship is noreply only, and no owner value appears in added lines or messages. Merge gate: L5.9 2a-2c ticked.
+Waiting for the owner's approval to push and open the PR.
+
 ## Carried from the setup-guide fixes (2026-11-25)
 
 The guides were corrected before the owner's by-hand setup. Their settings are this plan's source, so these land in the modules:
