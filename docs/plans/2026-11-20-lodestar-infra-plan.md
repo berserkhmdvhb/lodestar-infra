@@ -980,23 +980,33 @@ phase review: stale test names about escaping the repository name, and a comment
 ### Task L6.2: The roots, CI and the runbook
 **Files:** `bootstrap/`, `bootstrap/prod/`, `envs/apps/`, `envs/prod/` (variables, module calls, tests),
 `.github/workflows/{plan,drift,apply}.yml`, `docs/operations/` (a new page and its index entry), `tests/`.
-- [ ] Each root passes a transfer owner ID to its module calls. The name follows the root's existing pattern
+- [x] Each root passes a transfer owner ID to its module calls. The name follows the root's existing pattern
   (`ci_github_transfer_owner_id` in the bootstrap roots, `github_transfer_owner_id` in `envs/apps`, an optional field
   of each service in `envs/prod`), with default `""`.
-- [ ] The workflows pass it from a new secret, `TF_GITHUB_TRANSFER_OWNER_ID`, beside every
+- [x] The workflows pass it from a new secret, `TF_GITHUB_TRANSFER_OWNER_ID`, beside every
   `TF_VAR_*github_owner_id` line. Unset, the secret is an empty string and the conditions keep one owner.
-- [ ] An input that no longer feeds anything (for example a repository-name input used only by the old pins) is
+- [x] An input that no longer feeds anything (for example a repository-name input used only by the old pins) is
   removed, with its `TF_VAR_` lines, example tfvars and tests. Each removal is listed in the report.
-- [ ] **The runbook** `docs/operations/moving-repositories.md`:
+- [x] **The runbook** `docs/operations/moving-repositories.md`:
   - the owner sets the transfer ID in the untracked tfvars and in the secret;
   - the apply order is `bootstrap/`, `bootstrap/prod/`, `envs/apps`, `envs/prod`, with each root's expected counts
     (in-place provider updates and member adds, 0 to destroy);
   - before the transfer: a `drift.yml` dispatch and a pull request plan still log in;
   - the transfer itself, in the order the platform design gives: infra, then the template once its release App moves;
-  - after the transfer: the same checks, then the owner ID swapped (the organization's ID becomes `github_owner_id`)
-    and L6.3;
+  - after the transfer: the same checks, then the owner-ID swap, per identity: the bootstrap roots after infra's
+    move, each service's identities only after that service's repository has moved (see L6.3);
   - a rename test: rename to a scratch name, run the checks, rename back.
-- [ ] `make check` passes, plus actionlint and zizmor on the changed workflows.
+- [x] `make check` passes, plus actionlint and zizmor on the changed workflows.
+
+**Executed (2026-12-04):** c736636, 1cb11d6 and e2a1887, a fmt fix in 129c9ef, and the fix round 8bb6045. The task review
+confirmed every count from the code and the workflow wiring. It found one Critical: the `sub_claim_prefix` validations
+blocked the owner-ID swap, so they now accept either owner ID, with swapped and neither-matches tests. It found two
+Important: the CI dispatch needed the `allow_identity_change` and `allow_privileged_iam` inputs, and the swap must follow
+each repository's own move. The scoped re-review addressed all three, with no new breakage. `make check` passes with
+credentials blocked: tofu test 215/215, bats 270. `ci_github_repository` and `services[*].github_repository` stay for the
+prefix validation until L6.3. Deferred to the phase review: the runbook's minor items (file guards, environment secrets
+in the step 6 check, the PR plan in the rename test, a weak `envs/prod` count assertion, a `mode=plan` hint in 7b) and
+`expect_failures` runs for the transfer-ID validations.
 
 ### Task L6.3: Remove the transition (after every repository has moved)
 Each identity's owner ID is swapped only after its own repository has moved and passed its checks: the bootstrap roots
