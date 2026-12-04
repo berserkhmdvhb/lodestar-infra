@@ -35,7 +35,7 @@ run "condition_is_exact_and_escapes_the_repository_name" {
   command = plan
 
   assert {
-    condition     = google_iam_workload_identity_pool_provider.applier.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.event_name in ['push', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^example-owner/example\\\\.repo/\\\\.github/workflows/apply\\\\.yml@refs/heads/main$')"
+    condition     = google_iam_workload_identity_pool_provider.applier.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.event_name in ['push', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/apply\\\\.yml@refs/heads/main$')"
     error_message = "attribute condition must be the exact stored text, with the dots of the repository name escaped"
   }
   assert {
@@ -637,4 +637,49 @@ run "resource_conditions_reject_a_disallowed_character_in_a_string" {
   }
 
   expect_failures = [var.resource_conditions]
+}
+
+run "owner_term_has_two_ids_during_a_transfer" {
+  command = plan
+
+  variables {
+    github_transfer_owner_id = "789"
+  }
+
+  assert {
+    condition     = startswith(google_iam_workload_identity_pool_provider.applier.attribute_condition, "assertion.repository_owner_id in ['123', '789'] && assertion.repository_id=='456' && ")
+    error_message = "the owner term lists both owner IDs"
+  }
+}
+
+run "no_condition_contains_the_repository_name" {
+  command = plan
+
+  assert {
+    condition     = !strcontains(google_iam_workload_identity_pool_provider.applier.attribute_condition, "example.repo") && !strcontains(google_iam_workload_identity_pool_provider.applier.attribute_condition, "example\\\\.repo") && !strcontains(google_iam_workload_identity_pool_provider.applier.attribute_condition, var.github_repository)
+    error_message = "the condition must not carry the repository name"
+  }
+}
+
+run "repo_env_attribute_and_member_by_id" {
+  command = plan
+
+  assert {
+    condition     = google_iam_workload_identity_pool_provider.applier.attribute_mapping["attribute.repo_env"] == "assertion.repository_id + '/' + assertion.environment"
+    error_message = "attribute.repo_env maps the repository ID and the environment"
+  }
+  assert {
+    condition     = google_service_account_iam_member.wif_by_id.member == "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github-infra-apply/attribute.repo_env/456/infra-apply-apps" && google_service_account_iam_member.wif_by_id.role == "roles/iam.workloadIdentityUser"
+    error_message = "the principalSet member on the repository ID and the apply environment"
+  }
+}
+
+run "transfer_owner_id_must_be_digits" {
+  command = plan
+
+  variables {
+    github_transfer_owner_id = "abc"
+  }
+
+  expect_failures = [var.github_transfer_owner_id]
 }

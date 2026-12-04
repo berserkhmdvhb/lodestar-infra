@@ -83,7 +83,7 @@ run "defaults_planner_unchanged_no_applier" {
   command = plan
 
   assert {
-    condition     = module.ci_planner.ci_attribute_condition == "assertion.repository_owner_id=='111111111' && assertion.repository_id=='333333333' && assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^example-owner/example-infra-repo/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')"
+    condition     = module.ci_planner.ci_attribute_condition == "assertion.repository_owner_id=='111111111' && assertion.repository_id=='333333333' && assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')"
     error_message = "today's planner condition"
   }
   assert {
@@ -111,7 +111,7 @@ run "planner_admits_apply" {
   }
 
   assert {
-    condition     = strcontains(module.ci_planner.ci_attribute_condition, "assertion.job_workflow_ref == 'example-owner/example-infra-repo/.github/workflows/apply.yml@refs/heads/main'")
+    condition     = strcontains(module.ci_planner.ci_attribute_condition, "assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/apply\\\\.yml@refs/heads/main$')")
     error_message = "the condition admits apply.yml on main"
   }
 }

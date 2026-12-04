@@ -1,14 +1,12 @@
 locals {
   pool_name = "projects/${var.project_number}/locations/global/workloadIdentityPools/${var.pool_id}"
 
-  # Two backslashes before each literal dot (a CEL string), as Google stores it and as gcp-github-wif writes it.
-  repository_regex = replace(var.github_repository, ".", "\\\\.")
+  owner_term     = var.github_transfer_owner_id == "" ? "assertion.repository_owner_id=='${var.github_owner_id}'" : "assertion.repository_owner_id in ['${var.github_owner_id}', '${var.github_transfer_owner_id}']"
+  base_condition = "${local.owner_term} && assertion.repository_id=='${var.github_repo_id}'"
+  plan_clause    = "assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')"
 
-  base_condition = "assertion.repository_owner_id=='${var.github_owner_id}' && assertion.repository_id=='${var.github_repo_id}'"
-  plan_clause    = "assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^${local.repository_regex}/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')"
-
-  # With admits_apply, two exact disjuncts, and the subject pinned to the planner's own two subjects.
-  attribute_condition = var.admits_apply ? "${local.base_condition} && assertion.sub in ['${var.sub_claim_prefix}:pull_request', '${var.sub_claim_prefix}:ref:refs/heads/main'] && ((${local.plan_clause}) || (assertion.event_name in ['push', 'workflow_dispatch'] && assertion.job_workflow_ref == '${var.github_repository}/.github/workflows/apply.yml@refs/heads/main'))" : "${local.base_condition} && ${local.plan_clause}"
+  # With admits_apply, two exact disjuncts, and the subject pinned to the planner's own two contexts (no environment).
+  attribute_condition = var.admits_apply ? "${local.base_condition} && assertion.sub.matches(':(pull_request|ref:refs/heads/main)$') && ((${local.plan_clause}) || (assertion.event_name in ['push', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/apply\\\\.yml@refs/heads/main$')))" : "${local.base_condition} && ${local.plan_clause}"
 
   # Read-only project roles. serviceUsageConsumer is for user_project_override: requests are billed to the project.
   project_roles = toset([
@@ -41,6 +39,7 @@ resource "google_iam_workload_identity_pool_provider" "ci" {
     "attribute.job_workflow_ref"    = "assertion.job_workflow_ref"
     "attribute.ref"                 = "assertion.ref"
     "attribute.event_name"          = "assertion.event_name"
+    "attribute.planner_repo"        = "assertion.repository_id"
   }
 
   oidc {
@@ -63,6 +62,15 @@ resource "google_service_account_iam_member" "wif" {
   member             = "principal://iam.googleapis.com/${local.pool_name}/subject/${each.value}"
 
   # A principal:// member is rejected until its pool exists.
+  depends_on = [google_iam_workload_identity_pool.ci]
+}
+
+# One member: the condition already limits the contexts, and the applier provider does not map planner_repo.
+resource "google_service_account_iam_member" "wif_by_id" {
+  service_account_id = google_service_account.planner.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${local.pool_name}/attribute.planner_repo/${var.github_repo_id}"
+
   depends_on = [google_iam_workload_identity_pool.ci]
 }
 

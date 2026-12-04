@@ -50,7 +50,8 @@ MOVES=(
 PM="modules/gcp-ci-planner/main.tf"
 
 @test "planner imports: the addresses match the module's resources one to one" {
-  want="$(sed -nE 's/^resource "([a-z_]+)" "([a-z_]+)" \{$/module.ci_planner.\1.\2/p' "$ROOT/$PM" | LC_ALL=C sort)"
+  # wif_by_id (L6.1) is new in this phase: created, never imported.
+  want="$(sed -nE 's/^resource "([a-z_]+)" "([a-z_]+)" \{$/module.ci_planner.\1.\2/p' "$ROOT/$PM" | grep -v '\.wif_by_id$' | LC_ALL=C sort)"
   got="$(sed -nE 's/^[[:space:]]+to[[:space:]]*=[[:space:]]*(module\.ci_planner\.[a-z_]+\.[a-z_]+)(\[each\.key\])?$/\1/p' "$B/imports.tf" | LC_ALL=C sort)"
   [ -n "$want" ]
   [ "$got" = "$want" ] || { diff <(echo "$want") <(echo "$got"); false; }

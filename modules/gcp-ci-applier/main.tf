@@ -2,10 +2,9 @@ locals {
   provider_id = coalesce(var.provider_id, "lodestar-infra-apply-${var.root}")
   pool_name   = google_iam_workload_identity_pool.applier.name
 
-  # Two backslashes before each literal dot (a CEL string), as Google stores it and as gcp-ci-planner writes it.
-  repository_regex = replace(var.github_repository, ".", "\\\\.")
+  owner_term = var.github_transfer_owner_id == "" ? "assertion.repository_owner_id=='${var.github_owner_id}'" : "assertion.repository_owner_id in ['${var.github_owner_id}', '${var.github_transfer_owner_id}']"
 
-  attribute_condition = "assertion.repository_owner_id=='${var.github_owner_id}' && assertion.repository_id=='${var.github_repo_id}' && assertion.event_name in ['push', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^${local.repository_regex}/\\\\.github/workflows/apply\\\\.yml@refs/heads/main$')"
+  attribute_condition = "${local.owner_term} && assertion.repository_id=='${var.github_repo_id}' && assertion.event_name in ['push', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/apply\\\\.yml@refs/heads/main$')"
 
   # Per IAM admin binding, the roles it may hand out, as a CEL list.
   # An empty list becomes ['none']: Google documents hasOnly() only with a list of role names, never an empty one, and
@@ -37,6 +36,7 @@ resource "google_iam_workload_identity_pool_provider" "applier" {
     "attribute.job_workflow_ref"    = "assertion.job_workflow_ref"
     "attribute.ref"                 = "assertion.ref"
     "attribute.event_name"          = "assertion.event_name"
+    "attribute.repo_env"            = "assertion.repository_id + '/' + assertion.environment"
   }
 
   oidc {
@@ -55,6 +55,12 @@ resource "google_service_account_iam_member" "wif" {
   service_account_id = google_service_account.applier.name
   role               = "roles/iam.workloadIdentityUser"
   member             = "principal://iam.googleapis.com/${local.pool_name}/subject/${var.sub_claim_prefix}:environment:infra-apply-${var.root}"
+}
+
+resource "google_service_account_iam_member" "wif_by_id" {
+  service_account_id = google_service_account.applier.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${local.pool_name}/attribute.repo_env/${var.github_repo_id}/infra-apply-${var.root}"
 }
 
 # Roles without IAM-granting power; a role in resource_conditions is limited to the resources it names.

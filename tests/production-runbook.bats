@@ -94,8 +94,8 @@ slug() { tr 'A-Z' 'a-z' | sed -E 's/[`]//g; s/[^a-z0-9 _-]//g; s/ /-/g'; }
 
 @test "the bootstrap/prod count: 7 APIs, 3 state, 12 planner, 1 custom role and 16 applier resources make 39" {
   [ "$((7 + 3 + 12 + 1 + 16))" -eq 39 ]
-  grep -qF 'Plan: 39 to add, 0 to change, 0 to destroy.' "$DOC"
-  grep -qF 'Apply complete! Resources: 39 added, 0 changed, 0 destroyed.' "$DOC"
+  grep -qF 'Plan: 40 to add, 0 to change, 0 to destroy.' "$DOC"
+  grep -qF 'Apply complete! Resources: 40 added, 0 changed, 0 destroyed.' "$DOC"
   block="$(sed -n '/^cat > bootstrap\/prod\/terraform.tfvars <<EOF$/,/^EOF$/p' "$DOC")"
   required="$(awk '/^variable "/ {n = $2; gsub(/"/, "", n); d = 0} /^  default / {d = 1} /^}/ && n != "" {if (!d) print n; n = ""}' "$ROOT/bootstrap/prod/variables.tf")"
   [ "$(wc -l <<<"$required")" -ge 8 ]

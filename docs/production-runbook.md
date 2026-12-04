@@ -245,7 +245,7 @@ tofu -chdir=bootstrap/prod init
 tofu -chdir=bootstrap/prod plan -out=bootstrap-prod.tfplan
 ```
 
-Expect: `Plan: 39 to add, 0 to change, 0 to destroy.` The 39, all creates, are computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses:
+Expect: `Plan: 40 to add, 0 to change, 0 to destroy.` The 40, all creates, are computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses:
 
 | Address | Resources |
 | --- | --- |
@@ -265,7 +265,7 @@ tofu -chdir=bootstrap/prod apply bootstrap-prod.tfplan
 rm -f bootstrap/prod/bootstrap-prod.tfplan
 ```
 
-Expect: `Apply complete! Resources: 39 added, 0 changed, 0 destroyed.` If it fails with `SERVICE_DISABLED` right after an
+Expect: `Apply complete! Resources: 40 added, 0 changed, 0 destroyed.` If it fails with `SERVICE_DISABLED` right after an
 API was enabled (often `cloudbilling.googleapis.com` on a billing grant): wait 2 to 3 minutes, then plan again into a
 new file (the old file is stale: delete it) and apply that. The state is a plain local `terraform.tfstate` until step 2.2.
 

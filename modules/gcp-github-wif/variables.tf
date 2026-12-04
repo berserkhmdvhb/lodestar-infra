@@ -13,6 +13,8 @@ variable "project_number" {
   }
 }
 
+# No condition uses the name any more (L6.1); kept until L6.2 removes the roots' plumbing.
+# tflint-ignore: terraform_unused_declarations
 variable "github_repository" {
   type        = string
   description = "The repository as owner/repo."
@@ -30,6 +32,17 @@ variable "github_owner_id" {
   validation {
     condition     = can(regex("^[0-9]+$", var.github_owner_id))
     error_message = "github_owner_id must be digits only."
+  }
+}
+
+variable "github_transfer_owner_id" {
+  type        = string
+  description = "Second numeric GitHub owner ID admitted during a transfer to another owner (digits only). Empty means only github_owner_id."
+  default     = ""
+
+  validation {
+    condition     = var.github_transfer_owner_id == "" || can(regex("^[0-9]+$", var.github_transfer_owner_id))
+    error_message = "github_transfer_owner_id must be empty or digits only."
   }
 }
 

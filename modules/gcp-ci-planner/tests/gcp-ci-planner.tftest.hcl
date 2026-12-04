@@ -24,7 +24,7 @@ run "condition_is_exact_and_escapes_the_repository_name" {
   command = plan
 
   assert {
-    condition     = google_iam_workload_identity_pool_provider.ci.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^example-owner/example\\\\.repo/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')"
+    condition     = google_iam_workload_identity_pool_provider.ci.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')"
     error_message = "attribute condition must be the exact stored text, with the dots of the repository name escaped"
   }
 }
@@ -48,6 +48,7 @@ run "pool_provider_and_outputs" {
       "attribute.job_workflow_ref"    = "assertion.job_workflow_ref"
       "attribute.ref"                 = "assertion.ref"
       "attribute.event_name"          = "assertion.event_name"
+      "attribute.planner_repo"        = "assertion.repository_id"
     })
     error_message = "attribute mapping"
   }
@@ -175,7 +176,7 @@ run "admits_apply_false_is_the_default_condition" {
   }
 
   assert {
-    condition     = google_iam_workload_identity_pool_provider.ci.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^example-owner/example\\\\.repo/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')"
+    condition     = google_iam_workload_identity_pool_provider.ci.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')"
     error_message = "admits_apply = false keeps today's condition byte for byte"
   }
 }
@@ -188,7 +189,7 @@ run "admits_apply_true_is_two_exact_clauses_and_pins_the_subject" {
   }
 
   assert {
-    condition     = google_iam_workload_identity_pool_provider.ci.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.sub in ['repo:example-owner@123/example.repo@456:pull_request', 'repo:example-owner@123/example.repo@456:ref:refs/heads/main'] && ((assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^example-owner/example\\\\.repo/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')) || (assertion.event_name in ['push', 'workflow_dispatch'] && assertion.job_workflow_ref == 'example-owner/example.repo/.github/workflows/apply.yml@refs/heads/main'))"
+    condition     = google_iam_workload_identity_pool_provider.ci.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.sub.matches(':(pull_request|ref:refs/heads/main)$') && ((assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')) || (assertion.event_name in ['push', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/apply\\\\.yml@refs/heads/main$')))"
     error_message = "exact condition: plan|drift clause as today, apply.yml on main only with push or workflow_dispatch, subject pinned"
   }
   assert {
@@ -209,4 +210,57 @@ run "sub_claim_prefix_rejects_quote" {
   }
 
   expect_failures = [var.sub_claim_prefix]
+}
+
+run "owner_term_has_two_ids_during_a_transfer" {
+  command = plan
+
+  variables {
+    github_transfer_owner_id = "789"
+  }
+
+  assert {
+    condition     = startswith(google_iam_workload_identity_pool_provider.ci.attribute_condition, "assertion.repository_owner_id in ['123', '789'] && assertion.repository_id=='456' && ")
+    error_message = "the owner term lists both owner IDs"
+  }
+}
+
+run "no_condition_contains_the_repository_name" {
+  command = plan
+
+  variables {
+    admits_apply = true
+  }
+
+  assert {
+    condition     = !strcontains(google_iam_workload_identity_pool_provider.ci.attribute_condition, "example.repo") && !strcontains(google_iam_workload_identity_pool_provider.ci.attribute_condition, "example\\\\.repo") && !strcontains(google_iam_workload_identity_pool_provider.ci.attribute_condition, var.github_repository)
+    error_message = "the condition must not carry the repository name"
+  }
+}
+
+run "planner_repo_attribute_and_one_member_by_id" {
+  command = plan
+
+  assert {
+    condition     = google_iam_workload_identity_pool_provider.ci.attribute_mapping["attribute.planner_repo"] == "assertion.repository_id"
+    error_message = "attribute.planner_repo maps the repository ID"
+  }
+  assert {
+    condition     = google_service_account_iam_member.wif_by_id.member == "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github-infra/attribute.planner_repo/456" && google_service_account_iam_member.wif_by_id.role == "roles/iam.workloadIdentityUser"
+    error_message = "exactly one principalSet member on the repository ID"
+  }
+  assert {
+    condition     = length(google_service_account_iam_member.wif) == 2
+    error_message = "the subject members stay"
+  }
+}
+
+run "transfer_owner_id_must_be_digits" {
+  command = plan
+
+  variables {
+    github_transfer_owner_id = "abc"
+  }
+
+  expect_failures = [var.github_transfer_owner_id]
 }

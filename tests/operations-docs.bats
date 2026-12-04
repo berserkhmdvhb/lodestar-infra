@@ -235,12 +235,12 @@ links_resolve() {
     'Plan: 0 to add, 0 to change, 0 to destroy, 0 to replace.' \
     'Plan: 12 to import, 0 to add, 1 to change, 0 to destroy.' \
     'Plan: 0 to add, 0 to change, 0 to destroy, 12 to forget.' \
-    'Plan: 16 to add, 1 to change, 0 to destroy.' \
+    'Plan: 17 to add, 1 to change, 0 to destroy.' \
     'Plan: 0 to add, 1 to change, 0 to destroy, 0 to replace.' \
-    'Plan: 39 to add, 0 to change, 0 to destroy.'; do
+    'Plan: 40 to add, 0 to change, 0 to destroy.'; do
     grep -qF -- "$line" <<<"$r" || { echo "missing: $line"; return 1; }
   done
-  grep -qF 'Plan: 39 to add, 0 to change, 0 to destroy.' "$ROOT/docs/production-runbook.md"
+  grep -qF 'Plan: 40 to add, 0 to change, 0 to destroy.' "$ROOT/docs/production-runbook.md"
 }
 
 @test "ci-applies.md: the exit codes, the issue, the superseded rule, force-unlock and the risks are covered" {
