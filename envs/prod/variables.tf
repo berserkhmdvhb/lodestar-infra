@@ -62,9 +62,11 @@ variable "services" {
 
   validation {
     condition = alltrue([for s in values(var.services) :
-      s.sub_claim_prefix == try("repo:${split("/", s.github_repository)[0]}@${s.github_owner_id}/${split("/", s.github_repository)[1]}@${s.github_repo_id}", "")
+      anytrue([for o in compact([s.github_owner_id, s.github_transfer_owner_id]) :
+        s.sub_claim_prefix == try("repo:${split("/", s.github_repository)[0]}@${o}/${split("/", s.github_repository)[1]}@${s.github_repo_id}", "")
+      ])
     ])
-    error_message = "sub_claim_prefix must be repo:<owner>@<owner_id>/<repo>@<repo_id>, built from the same entry's github_repository, github_owner_id and github_repo_id."
+    error_message = "sub_claim_prefix must be repo:<owner>@<owner_id>/<repo>@<repo_id>, built from the same entry's github_repository, github_repo_id and github_owner_id or github_transfer_owner_id."
   }
 
   validation {

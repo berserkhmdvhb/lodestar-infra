@@ -295,3 +295,40 @@ run "mismatched_prefix_rejected" {
   }
   expect_failures = [var.services]
 }
+
+run "swapped_owner_ids_keep_the_old_prefix_valid" {
+  command = plan
+  variables {
+    services = {
+      web = {
+        service_name             = "your-service-name"
+        github_repository        = "example-owner/example-repo"
+        github_owner_id          = "999999999"
+        github_transfer_owner_id = "111111111"
+        github_repo_id           = "222222222"
+        sub_claim_prefix         = "repo:example-owner@111111111/example-repo@222222222"
+        deployer_account_id      = "gh-deployer-web"
+        secret_keys              = ["stats-pass"]
+      }
+      site = {
+        service_name        = "your-site-name"
+        github_repository   = "example-owner/example.site"
+        github_owner_id     = "111111111"
+        github_repo_id      = "444444444"
+        sub_claim_prefix    = "repo:example-owner@111111111/example.site@444444444"
+        deployer_account_id = "gh-deployer-site"
+        secret_keys         = ["stats-pass", "api-key"]
+      }
+    }
+  }
+}
+
+run "prefix_matching_neither_owner_rejected" {
+  command = plan
+  variables {
+    services = {
+      a-svc = { service_name = "one-name", github_repository = "o/a", github_owner_id = "9", github_transfer_owner_id = "8", github_repo_id = "2", sub_claim_prefix = "repo:o@1/a@2", deployer_account_id = "gh-deployer-a", secret_keys = [] }
+    }
+  }
+  expect_failures = [var.services]
+}

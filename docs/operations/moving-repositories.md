@@ -128,20 +128,26 @@ Expect: `Apply complete! Resources: 2 added, 2 changed, 0 destroyed.`, then `No 
 **2b. `bootstrap/prod/`, by hand,** when production is built: the same block with `-chdir=bootstrap/prod`; the same
 expect line.
 
-**2c. `envs/apps`, by CI.** Its secrets were set in step 1.
+**2c. `envs/apps`, by CI.** Its secrets were set in step 1. Every change here is under `gcp-github-wif`, so the plan
+trips the `identity` and `privileged-iam` guards ([ci-applies.md, section 3](ci-applies.md#3-dry-runs-and-the-allow-inputs)).
+The dry run is therefore expected to end red, listing those hits and nothing else; read them, then dispatch the real run
+with both inputs. Without them a `mode=apply` run uploads no plan.
 
 ✏️
 
 ```bash
 unset GH_REPO
 gh workflow run apply.yml -R "${LODESTAR_REPO}" -f root=apps -f mode=plan
+gh workflow run apply.yml -R "${LODESTAR_REPO}" -f root=apps -f mode=apply -f allow_identity_change=true -f allow_privileged_iam=true
 ```
 
-Expect: the job `Plan envs/apps` with `Plan: 5 to add, 3 to change, 0 to destroy.` and no destroy. Then approve a real run
-as in [ci-applies.md, section 2](ci-applies.md#2-approving-a-run-and-reading-the-summary) (`mode=apply`); it ends with
-`Verify: No changes.`
+Expect: the first run's job `Plan envs/apps` shows `Plan: 5 to add, 3 to change, 0 to destroy.` and red guard hits for
+`identity` and `privileged-iam` only (no `destroy`). The second run lists `allow_identity_change` and
+`allow_privileged_iam` as used, then waits for your approval as in
+[ci-applies.md, section 2](ci-applies.md#2-approving-a-run-and-reading-the-summary); it ends with `Verify: No changes.`
 
-**2d. `envs/prod`, by CI,** when production is built: the same with `root=prod`; expect the plan line of the table.
+**2d. `envs/prod`, by CI,** when production is built: the same two dispatches with `root=prod`; expect the plan line of
+the table, the same guard hits (dry run red), and the approval after the real run.
 
 🔍 **Check after each:** each root's drift check is quiet (step 3).
 
@@ -222,8 +228,9 @@ git remote -v | head -n 1
 
 Expect: the new address.
 
-Set `LODESTAR_REPO` in `~/gke-setup.env` to `lodestar-platform/infra`. The template follows later, once its release App
-moves; see the platform design for its order.
+Set `LODESTAR_REPO` in `~/gke-setup.env` to `lodestar-platform/infra`. The template (and any service repository) follows
+later, once its release App moves; see the platform design for its order. Until it has moved, its identities (`envs/apps`
+and its `envs/prod` entry) keep their owner IDs: step 7b.
 
 ## 6. Checks after the transfer
 
@@ -245,39 +252,50 @@ repository's drift check. Expect: all green.
 
 ## 7. The swap
 
-While the old owner's ID is `github_owner_id`, both owners are admitted. Now the organization's ID becomes the main one,
-and the old owner's ID is the transfer one until L6.3 removes the transition.
+While the old owner's ID is the main owner ID, both owners are admitted. The organization's ID becomes the main one
+for each identity only after the repository that identity serves has moved and passed its own checks.
 
-✏️ The secret and the tfvars (`OLD_OWNER` is the login you transferred from):
+**7a. The bootstrap roots, after infra's step 6 checks.** They serve this repository only. Local applies, no CI.
+
+✏️ The tfvars (`OLD_OWNER` is the login you transferred from):
 
 ```bash
 unset GH_REPO
 OLD_OWNER="paste-the-old-owner-login-here"
 ORG_ID="$(gh api orgs/lodestar-platform --jq .id)"
 OLD_ID="$(gh api "users/${OLD_OWNER}" --jq .id)"
-printf '%s' "${ORG_ID}" | gh secret set TF_GITHUB_OWNER_ID -R "${LODESTAR_REPO}"
-printf '%s' "${OLD_ID}" | gh secret set TF_GITHUB_TRANSFER_OWNER_ID -R "${LODESTAR_REPO}"
 sed -i.bak -e "s/^ci_github_owner_id .*/ci_github_owner_id = \"${ORG_ID}\"/" -e "s/^ci_github_transfer_owner_id .*/ci_github_transfer_owner_id = \"${OLD_ID}\"/" bootstrap/terraform.tfvars bootstrap/prod/terraform.tfvars
-sed -i.bak -e "s/^github_owner_id .*/github_owner_id = \"${ORG_ID}\"/" -e "s/^github_transfer_owner_id .*/github_transfer_owner_id = \"${OLD_ID}\"/" envs/apps/terraform.tfvars
-rm -f bootstrap/terraform.tfvars.bak bootstrap/prod/terraform.tfvars.bak envs/apps/terraform.tfvars.bak
-grep -c "${ORG_ID}" bootstrap/terraform.tfvars envs/apps/terraform.tfvars
+rm -f bootstrap/terraform.tfvars.bak bootstrap/prod/terraform.tfvars.bak
+grep -c "^ci_github_owner_id = \"${ORG_ID}\"" bootstrap/terraform.tfvars
 ```
 
-Expect: `1` for each file listed. The sub-claim prefix lines still carry the old owner until L6.3. For `envs/prod`, swap
-the two fields in every service entry by hand and re-set `TF_PROD_SERVICES` as in step 1.
-
-✏️ Apply in the order of step 2. Each plan shows only in-place condition updates of the same providers (the owner term's
-two IDs change places) and no member change:
+Expect: `1`. The `ci_sub_claim_prefix` line keeps the old owner until L6.3; the validation accepts a prefix built from
+either owner ID. Then plan and apply `bootstrap/` (and `bootstrap/prod/` when built) as in step 2a: each shows only
+in-place condition updates (the owner term's two IDs change places), no member change:
 
 | Root | Plan line |
 | --- | --- |
 | `bootstrap/` | `Plan: 0 to add, 2 to change, 0 to destroy.` (applier on; `1` with it off) |
 | `bootstrap/prod/` | `Plan: 0 to add, 2 to change, 0 to destroy.` (applier on) |
-| `envs/apps` | `Plan: 0 to add, 3 to change, 0 to destroy.` |
-| `envs/prod` | `Plan: 0 to add, 2 * S to change, 0 to destroy.` |
 
-Any add, destroy or replace is a stop. Then the step 3 checks once more. L6.3 removes the transition: the subject
-members, the old owner ID and the `sub_claim_prefix` inputs.
+Any add, destroy or replace is a stop. Then the step 3 checks once more.
+
+**7b. Each service's identities, after that service's repository has moved.** Repeat per service repository: move it
+(step 5 for that repository), then its own checks: its drift check as in step 3, and a deploy login if its deploys are on
+(a deploy run that reaches the cluster). Only when they pass, swap its identities:
+
+- `envs/apps` (the template): in `envs/apps/terraform.tfvars` set `github_owner_id` to the organization's ID and
+  `github_transfer_owner_id` to the old owner's; set the secrets `TF_GITHUB_OWNER_ID` and `TF_GITHUB_TRANSFER_OWNER_ID` to
+  the same two values (`gh secret set`, as in step 1). Dispatch `apply.yml` for `root=apps` as in step 2c, with both
+  allow inputs. Expect `Plan: 0 to add, 3 to change, 0 to destroy.`
+- `envs/prod`: in that service's entry of `envs/prod/terraform.tfvars` swap the two fields, keep its `sub_claim_prefix`
+  as is, and re-set `TF_PROD_SERVICES` as in step 1. Dispatch as in step 2d. Expect `Plan: 0 to add, 2 to change, 0 to
+  destroy.` per swapped service (`2 * S` when every service is swapped at once).
+
+Any add, destroy or replace is a stop.
+
+L6.3 starts only when every repository whose identity lives here has moved and been swapped. It removes the transition:
+the subject members, the old owner IDs, the `sub_claim_prefix` inputs and `github_transfer_owner_id`.
 
 ## 8. A rename test
 

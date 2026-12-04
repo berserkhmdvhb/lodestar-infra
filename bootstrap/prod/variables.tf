@@ -127,8 +127,10 @@ variable "ci_sub_claim_prefix" {
   description = "This repository's immutable OIDC subject prefix: repo:<owner>@<owner_id>/<repo>@<repo_id>."
 
   validation {
-    condition     = var.ci_sub_claim_prefix == try("repo:${split("/", var.ci_github_repository)[0]}@${var.ci_github_owner_id}/${split("/", var.ci_github_repository)[1]}@${var.ci_github_repo_id}", "")
-    error_message = "ci_sub_claim_prefix must be repo:<owner>@<owner_id>/<repo>@<repo_id>, built from ci_github_repository, ci_github_owner_id and ci_github_repo_id."
+    condition = anytrue([for o in compact([var.ci_github_owner_id, var.ci_github_transfer_owner_id]) :
+      var.ci_sub_claim_prefix == try("repo:${split("/", var.ci_github_repository)[0]}@${o}/${split("/", var.ci_github_repository)[1]}@${var.ci_github_repo_id}", "")
+    ])
+    error_message = "ci_sub_claim_prefix must be repo:<owner>@<owner_id>/<repo>@<repo_id>, built from ci_github_repository, the repository ID and ci_github_owner_id or ci_github_transfer_owner_id."
   }
 }
 

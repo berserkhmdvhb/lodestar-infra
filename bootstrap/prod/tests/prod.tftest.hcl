@@ -166,3 +166,28 @@ run "no_placeholder_survives" {
     error_message = "every placeholder in roles/prod.json is substituted"
   }
 }
+
+run "swapped_owner_ids_keep_the_old_prefix_valid" {
+  command = plan
+
+  variables {
+    ci_github_owner_id          = "444444444"
+    ci_github_transfer_owner_id = "111111111"
+  }
+
+  assert {
+    condition     = strcontains(module.ci_planner.ci_attribute_condition, "in ['444444444', '111111111']")
+    error_message = "the organization's ID is the main owner and the old owner is the second"
+  }
+}
+
+run "prefix_matching_neither_owner_rejected" {
+  command = plan
+
+  variables {
+    ci_github_owner_id          = "444444444"
+    ci_github_transfer_owner_id = "555555555"
+  }
+
+  expect_failures = [var.ci_sub_claim_prefix]
+}

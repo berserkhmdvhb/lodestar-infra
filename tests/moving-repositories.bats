@@ -41,7 +41,7 @@ resources() { grep -cE "^resource \"$2\" \"$3\" \{" "$1"; }
   grep -qF 'drift_environments         = ["production"]' "$main"
   grep -qE 'enable_previews += false' "$main"
   grep -qF 'Plan: 2 * S to add, 2 * S to change, 0 to destroy.' "$DOC"
-  grep -qF 'Plan: 0 to add, 2 * S to change, 0 to destroy.' "$DOC"
+  grep -qF 'Plan: 0 to add, 2 to change, 0 to destroy.` per swapped service' "$DOC" || grep -qF '0 to add, 2 to change, 0 to' "$DOC"
   s="$(grep -c '^    service_name ' "$ROOT/envs/prod/terraform.tfvars.example")"
   grep -qF "(${s} * 2 and ${s} * 2" "$DOC" || grep -qF "($((s * 2)) and $((s * 2)) for two)" "$DOC"
 }
@@ -89,4 +89,18 @@ resources() { grep -cE "^resource \"$2\" \"$3\" \{" "$1"; }
   grep -qF 'TF_GITHUB_REPOSITORY' "$DOC"
   grep -qF 'TF_SUB_CLAIM_PREFIX' "$DOC"
   grep -qF 'drops `context`' "$DOC"
+}
+
+@test "CI dispatches carry the allow inputs the workflow defines, and the swap follows each repository's move" {
+  for i in allow_identity_change allow_privileged_iam; do
+    grep -qE "^      $i:" "$ROOT/.github/workflows/apply.yml"
+  done
+  grep -qF -- '-f root=apps -f mode=apply -f allow_identity_change=true -f allow_privileged_iam=true' "$DOC"
+  grep -qF 'dry run is therefore expected to end red' "$DOC"
+  # the bootstrap swap comes before the service swap, and L6.3 only after every repository has moved
+  a="$(grep -n '^\*\*7a\. ' "$DOC" | cut -d: -f1)"
+  b="$(grep -n '^\*\*7b\. ' "$DOC" | cut -d: -f1)"
+  [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]
+  grep -qF 'L6.3 starts only when every repository' "$DOC"
+  ! grep -qF 'gh secret set TF_GITHUB_OWNER_ID' <(sed -n "1,$((b - 1))p" "$DOC")
 }
