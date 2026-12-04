@@ -998,9 +998,14 @@ phase review: stale test names about escaping the repository name, and a comment
   - a rename test: rename to a scratch name, run the checks, rename back.
 - [ ] `make check` passes, plus actionlint and zizmor on the changed workflows.
 
-### Task L6.3: Remove the transition (after the transfer)
+### Task L6.3: Remove the transition (after every repository has moved)
+Each identity's owner ID is swapped only after its own repository has moved and passed its checks: the bootstrap roots
+after infra, and each service's identities (`envs/apps`, `envs/prod`) after that service's repository. L6.3 starts only
+when every repository whose identity lives here has moved.
 - [ ] The subject members, every `sub_claim_prefix` input and its secret, and `github_transfer_owner_id` removed. The
-  import blocks keyed by subject are removed too (they are in state since L5.9 2a).
+  import blocks keyed by subject are removed too (they are in state since L5.9 2a). So are the remaining
+  `github_repository` inputs (`ci_github_repository`, `services[*].github_repository`) and the docs that still set or
+  require `TF_GITHUB_REPOSITORY` (`docs/import-runbook.md`, `docs/ci-identity-runbook.md`, `docs/operations/opentofu.md`).
 - [ ] The owner's apply shows only destroys of subject members and in-place condition updates.
 
 ### Task L6.4: The owner's rollout (owner-run)
