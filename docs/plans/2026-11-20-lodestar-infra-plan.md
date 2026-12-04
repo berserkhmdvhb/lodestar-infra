@@ -948,8 +948,7 @@ The repository ID survives both a rename and a transfer; the owner ID changes on
 - **Additive first.** The new members are added beside the subject members; nothing is destroyed in this phase. The
   subject members, the `sub_claim_prefix` inputs and the old owner ID go in L6.3, after the transfer.
 - **Sequencing:** L5.9 2a to 2c and L4.8's owner acceptance are applied before this phase merges. Merge gate: L5.9 2a-2c ticked. Their expected counts
-  assume the current modules and stay as they are. If 2c is still open when this phase merges, its count is 18 (the
-  planner's and the applier's members by ID). Production is built later, so its counts (L5.9 step 5,
+  assume the current modules and stay as they are. Production is built later, so its counts (L5.9 step 5,
   `docs/production-runbook.md`) are the new modules' counts.
 
 ### Task L6.1: The modules
@@ -1021,8 +1020,9 @@ when every repository whose identity lives here has moved.
 ### Task L6.4: The owner's rollout (owner-run)
 - [ ] L6.1 and L6.2 merged after L5.9 2c, with `APPLY_ENABLED` as the owner left it.
 - [ ] The applies in the runbook's order, each with its expected counts.
-- [ ] The checks before the transfer, the transfer, the checks after it.
-- [ ] L6.3 merged and applied; the rename test.
+- [ ] Per repository: the checks before the transfer, the rename test (only the by-ID members can match), the transfer,
+  the checks after it, then that repository's owner-ID swap.
+- [ ] L6.3 merged and applied, once every repository has moved.
 
 ### Phase 6 close
 A whole-branch review on the most capable model and its single fix wave, a CI-parity replay (`make check`, actionlint,
