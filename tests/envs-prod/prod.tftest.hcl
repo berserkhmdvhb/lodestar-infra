@@ -3,11 +3,11 @@
 mock_provider "google" {}
 
 variables {
-  project_id           = "your-production-project-id"
-  project_number       = "123456789012"
-  billing_account      = "000000-000000-000000"
-  state_bucket         = "your-unique-production-tofu-state-bucket"
-  state_kms_key_id     = "projects/your-production-project-id/locations/europe-west1/keyRings/r/cryptoKeys/k"
+  project_id       = "your-production-project-id"
+  project_number   = "123456789012"
+  billing_account  = "000000-000000-000000"
+  state_bucket     = "your-unique-production-tofu-state-bucket"
+  state_kms_key_id = "projects/your-production-project-id/locations/europe-west1/keyRings/r/cryptoKeys/k"
   services = {
     web = {
       service_name        = "your-service-name"
