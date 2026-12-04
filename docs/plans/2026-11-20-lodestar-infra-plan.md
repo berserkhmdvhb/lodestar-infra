@@ -955,20 +955,27 @@ The repository ID survives both a rename and a transfer; the owner ID changes on
 ### Task L6.1: The modules
 **Files:** `modules/gcp-github-wif`, `modules/gcp-ci-planner`, `modules/gcp-ci-applier`: `main.tf`, `variables.tf`,
 `outputs.tf`, `tests/*.tftest.hcl`.
-- [ ] A `github_transfer_owner_id` input in each module: a string, default `""`, validated as empty or digits.
-- [ ] The owner term, the workflow pins and the planner's subject term, as decided above, in every provider: the
+- [x] A `github_transfer_owner_id` input in each module: a string, default `""`, validated as empty or digits.
+- [x] The owner term, the workflow pins and the planner's subject term, as decided above, in every provider: the
   deploy, preview and drift providers in `gcp-github-wif`, the planner's `ci` provider and the applier.
-- [ ] The mappings: `attribute.repo_env` on the deploy, preview, drift and applier providers; `attribute.planner_repo`
+- [x] The mappings: `attribute.repo_env` on the deploy, preview, drift and applier providers; `attribute.planner_repo`
   on the planner's provider. The existing mappings stay.
-- [ ] New `google_service_account_iam_member` resources beside each subject member, with the same keys and the same
+- [x] New `google_service_account_iam_member` resources beside each subject member, with the same keys and the same
   role, and `principalSet` members built from the pool's name and the repository ID. The existing members are untouched.
-- [ ] **Tests:**
+- [x] **Tests:**
   - every exact condition string updated;
   - a run with `github_transfer_owner_id` set asserts the two-ID owner term;
   - a run asserts that no condition contains the repository name;
   - a run asserts each new member's exact `principalSet` string;
   - the validation rejects a non-numeric transfer ID;
   - `make check` passes.
+
+**Executed (2026-12-04):** 71d865a and the fix round d877d5c. The task review found one Critical: without the name, a reusable
+workflow from any repository satisfied the pin, so every condition now also requires `job_workflow_ref` to start with
+the calling repository's workflows path. It found two Important issues: the planner's subject term was missing without `admits_apply`, and
+the counts in the docs were wrong (apps 2c stays 16, `bootstrap/prod` 41, `envs/prod` 11 per service). The scoped re-review addressed all
+three, with no new breakage. `make check` passes with credentials blocked: tofu test 215/215, bats 261. Deferred to the
+phase review: stale test names about escaping the repository name, and a comment at `gcp-github-wif/main.tf:15`.
 
 ### Task L6.2: The roots, CI and the runbook
 **Files:** `bootstrap/`, `bootstrap/prod/`, `envs/apps/`, `envs/prod/` (variables, module calls, tests),
