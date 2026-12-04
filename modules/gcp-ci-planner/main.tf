@@ -2,7 +2,7 @@ locals {
   pool_name = "projects/${var.project_number}/locations/global/workloadIdentityPools/${var.pool_id}"
 
   owner_term     = var.github_transfer_owner_id == "" ? "assertion.repository_owner_id=='${var.github_owner_id}'" : "assertion.repository_owner_id in ['${var.github_owner_id}', '${var.github_transfer_owner_id}']"
-  base_condition = "${local.owner_term} && assertion.repository_id=='${var.github_repo_id}' && assertion.sub.matches(':(pull_request|ref:refs/heads/main)$') && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/')"
+  base_condition = "${local.owner_term} && assertion.repository_id=='${var.github_repo_id}' && assertion.sub.matches('^repo:[^:]+:(pull_request|ref:refs/heads/main)$') && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/')"
   plan_clause    = "assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')"
 
   # With admits_apply, two exact disjuncts; the subject term (no environment) is in base_condition, for both modes.

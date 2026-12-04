@@ -15,7 +15,11 @@ plan is a stop.
 ## 0. Preconditions
 
 - L5.9 steps 2a to 2c and L4.8's acceptance are applied ([ci-applies.md, section 9](ci-applies.md#9-the-rollout)).
-- The phase that adds these inputs and members is merged to `main`.
+- The phase that adds these inputs and members is merged to `main`, and only after L5.9 steps 2a to 2c are applied (a
+  merge gate; check it below).
+- Until your approved applies of step 2, the merge's own push run of `apply.yml` ends red on the `identity` and
+  `privileged-iam` guards for `envs/apps` (and `envs/prod` when built), and `drift.yml` reports changes. Both are
+  expected: the code is ahead of the live identities.
 - `APPLY_ENABLED` is as you left it. This page works with `true`, `plan` or unset; an applied `envs/*` root below is a
   normal approved apply.
 
@@ -26,6 +30,17 @@ grep -c 'github_transfer_owner_id' bootstrap/variables.tf envs/apps/variables.tf
 ```
 
 Expect: three lines, each ending in a number above `0`.
+
+🔍 The merge gate, from the states: the applier is in bootstrap's state and the planner has left `envs/apps`'s:
+
+```bash
+tofu -chdir=bootstrap init
+tofu -chdir=bootstrap state list | grep -c '^module\.applier\[0\]'
+tofu -chdir=envs/apps init
+tofu -chdir=envs/apps state list | grep -c '^module\.ci_planner'
+```
+
+Expect: a number above `0`, then `0`. Anything else: L5.9 2a to 2c is not done; stop.
 
 ## 1. The organization's ID
 
@@ -46,9 +61,9 @@ Expect: one number.
 ✏️ Local files and one secret. `bootstrap/prod` and `envs/prod` only when production is built:
 
 ```bash
-grep -q '^ci_github_transfer_owner_id ' bootstrap/terraform.tfvars || printf 'ci_github_transfer_owner_id = "%s"\n' "${ORG_ID}" >> bootstrap/terraform.tfvars
-grep -q '^ci_github_transfer_owner_id ' bootstrap/prod/terraform.tfvars || printf 'ci_github_transfer_owner_id = "%s"\n' "${ORG_ID}" >> bootstrap/prod/terraform.tfvars
-grep -q '^github_transfer_owner_id ' envs/apps/terraform.tfvars || printf 'github_transfer_owner_id = "%s"\n' "${ORG_ID}" >> envs/apps/terraform.tfvars
+grep -q '^ci_github_transfer_owner_id ' bootstrap/terraform.tfvars || printf '\nci_github_transfer_owner_id = "%s"\n' "${ORG_ID}" >> bootstrap/terraform.tfvars
+[[ -f bootstrap/prod/terraform.tfvars ]] && { grep -q '^ci_github_transfer_owner_id ' bootstrap/prod/terraform.tfvars || printf '\nci_github_transfer_owner_id = "%s"\n' "${ORG_ID}" >> bootstrap/prod/terraform.tfvars; }
+grep -q '^github_transfer_owner_id ' envs/apps/terraform.tfvars || printf '\ngithub_transfer_owner_id = "%s"\n' "${ORG_ID}" >> envs/apps/terraform.tfvars
 printf '%s' "${ORG_ID}" | gh secret set TF_GITHUB_TRANSFER_OWNER_ID -R "${LODESTAR_REPO}"
 gh secret list -R "${LODESTAR_REPO}" | cut -f1 | grep -c '^TF_GITHUB_TRANSFER_OWNER_ID$'
 ```
@@ -118,15 +133,27 @@ members `will be created`, and the two providers `will be updated in-place`.
 
 ```bash
 tofu -chdir=bootstrap apply moving.tfplan
+rm -f bootstrap/moving.tfplan
 tofu -chdir=bootstrap plan -detailed-exitcode
 ```
 
 Expect: `Apply complete! Resources: 2 added, 2 changed, 0 destroyed.`, then `No changes.` (exit code `0`).
 
-🔍 **Check:** the planner still logs in. Do step 3 now if this is the only root built; otherwise after 2d.
+🔍 **Check:** every later CI step depends on the planner's new condition, so dispatch `drift.yml` now:
 
-**2b. `bootstrap/prod/`, by hand,** when production is built: the same block with `-chdir=bootstrap/prod`; the same
-expect line.
+```bash
+unset GH_REPO
+gh workflow run drift.yml -R "${LODESTAR_REPO}"
+sleep 20
+RUN_ID="$(gh run list --workflow drift.yml -R "${LODESTAR_REPO}" --limit 1 --json databaseId --jq '.[0].databaseId')"
+gh run watch "${RUN_ID}" -R "${LODESTAR_REPO}" --exit-status
+```
+
+Expect: the login step passes (the run may report drift in `envs/apps` until 2c; that is not a login failure). A login
+failure is a stop.
+
+**2b. `bootstrap/prod/`, by hand,** when production is built: the same blocks with `-chdir=bootstrap/prod` and
+`rm -f bootstrap/prod/moving.tfplan`; the same expect lines.
 
 **2c. `envs/apps`, by CI.** Its secrets were set in step 1. Every change here is under `gcp-github-wif`, so the plan
 trips the `identity` and `privileged-iam` guards ([ci-applies.md, section 3](ci-applies.md#3-dry-runs-and-the-allow-inputs)).
@@ -170,7 +197,8 @@ comment), and read the check:
 
 ```bash
 unset GH_REPO
-gh pr checks -R "${LODESTAR_REPO}"
+PR="paste-the-pull-request-number-here"
+gh pr checks "${PR}" -R "${LODESTAR_REPO}"
 ```
 
 Expect: `Plan envs/apps` is `pass`. Close the pull request unmerged.
@@ -214,7 +242,34 @@ ossf/scorecard-action@*
 Open the organization's Settings, Actions, General, and add every missing line to the allowed actions before the
 transfer. The service repository's actions are listed the same way from its own workflows.
 
-## 5. The transfer
+## 5. A rename test, before the transfer
+
+Until now every login still matched its old subject member, so the step 3 checks pass even if a by-ID mapping or member
+is wrong. A rename changes the immutable subject (it carries the repository name), so after it **only the by-ID members
+can match**: this step is the real test of `attribute.planner_repo` and `attribute.repo_env`.
+
+✏️ In Settings, General, rename the repository to a scratch name (`OWNER` is its current owner's login), then:
+
+```bash
+unset GH_REPO
+OWNER="paste-the-current-owner-login-here"
+SCRATCH_REPO="${OWNER}/scratch-rename-test"
+gh workflow run drift.yml -R "${SCRATCH_REPO}"
+sleep 20
+RUN_ID="$(gh run list --workflow drift.yml -R "${SCRATCH_REPO}" --limit 1 --json databaseId --jq '.[0].databaseId')"
+gh run watch "${RUN_ID}" -R "${SCRATCH_REPO}" --exit-status
+```
+
+Expect: the run ends green (the planner's login by repository ID).
+
+🔍 A pull request whose plan job logs in, as in step 3, with `SCRATCH_REPO` in place of `LODESTAR_REPO`. Expect: `Plan
+envs/apps` is `pass`. If `APPLY_ENABLED` is on by now, also an approved `apply.yml` run, for the applier's by-ID member:
+the harmless change of [ci-applies.md, step 4](ci-applies.md#step-4-the-first-real-run), approved as there. Expect: it
+ends with `Verify: No changes.`
+
+✏️ Rename the repository back to its name in Settings, General. A login failure above is a stop: do not transfer.
+
+## 6. The transfer
 
 ✏️ In the repository's Settings, General, Danger Zone, Transfer: choose the organization `lodestar-platform` and the new
 name `infra`. GitHub redirects the old address, and the repository ID does not change.
@@ -230,9 +285,9 @@ Expect: the new address.
 
 Set `LODESTAR_REPO` in `~/gke-setup.env` to `lodestar-platform/infra`. The template (and any service repository) follows
 later, once its release App moves; see the platform design for its order. Until it has moved, its identities (`envs/apps`
-and its `envs/prod` entry) keep their owner IDs: step 7b.
+and its `envs/prod` entry) keep their owner IDs: step 8b.
 
-## 6. Checks after the transfer
+## 7. Checks after the transfer
 
 🔍 What came along:
 
@@ -250,12 +305,15 @@ Expect: the same secrets (including `TF_GITHUB_TRANSFER_OWNER_ID`), variables an
 🔍 The step 3 checks again, with the new name: the `drift.yml` dispatch and a pull request plan, and the service
 repository's drift check. Expect: all green.
 
-## 7. The swap
+🔍 A short rename check: rename the repository to the scratch name, run the `drift.yml` dispatch of step 5 with
+`lodestar-platform/scratch-rename-test`, and rename it back. Expect: green.
+
+## 8. The swap
 
 While the old owner's ID is the main owner ID, both owners are admitted. The organization's ID becomes the main one
 for each identity only after the repository that identity serves has moved and passed its own checks.
 
-**7a. The bootstrap roots, after infra's step 6 checks.** They serve this repository only. Local applies, no CI.
+**8a. The bootstrap roots, after infra's step 7 checks.** They serve this repository only. Local applies, no CI.
 
 ✏️ The tfvars (`OLD_OWNER` is the login you transferred from):
 
@@ -264,8 +322,10 @@ unset GH_REPO
 OLD_OWNER="paste-the-old-owner-login-here"
 ORG_ID="$(gh api orgs/lodestar-platform --jq .id)"
 OLD_ID="$(gh api "users/${OLD_OWNER}" --jq .id)"
-sed -i.bak -e "s/^ci_github_owner_id .*/ci_github_owner_id = \"${ORG_ID}\"/" -e "s/^ci_github_transfer_owner_id .*/ci_github_transfer_owner_id = \"${OLD_ID}\"/" bootstrap/terraform.tfvars bootstrap/prod/terraform.tfvars
-rm -f bootstrap/terraform.tfvars.bak bootstrap/prod/terraform.tfvars.bak
+for f in bootstrap/terraform.tfvars bootstrap/prod/terraform.tfvars; do
+  [[ -f "${f}" ]] && sed -i.bak -e "s/^ci_github_owner_id .*/ci_github_owner_id = \"${ORG_ID}\"/" -e "s/^ci_github_transfer_owner_id .*/ci_github_transfer_owner_id = \"${OLD_ID}\"/" "${f}"
+  rm -f "${f}.bak"
+done
 grep -c "^ci_github_owner_id = \"${ORG_ID}\"" bootstrap/terraform.tfvars
 ```
 
@@ -280,8 +340,8 @@ in-place condition updates (the owner term's two IDs change places), no member c
 
 Any add, destroy or replace is a stop. Then the step 3 checks once more.
 
-**7b. Each service's identities, after that service's repository has moved.** Repeat per service repository: move it
-(step 5 for that repository), then its own checks: its drift check as in step 3, and a deploy login if its deploys are on
+**8b. Each service's identities, after that service's repository has moved.** Repeat per service repository: move it
+(step 6 for that repository), then its own checks: its drift check as in step 3, and a deploy login if its deploys are on
 (a deploy run that reaches the cluster). Only when they pass, swap its identities:
 
 - `envs/apps` (the template): in `envs/apps/terraform.tfvars` set `github_owner_id` to the organization's ID and
@@ -297,27 +357,10 @@ Any add, destroy or replace is a stop.
 L6.3 starts only when every repository whose identity lives here has moved and been swapped. It removes the transition:
 the subject members, the old owner IDs, the `sub_claim_prefix` inputs and `github_transfer_owner_id`.
 
-## 8. A rename test
-
-Proves that a rename does not break a login. Rename to a scratch name and back.
-
-✏️ In Settings, General, rename the repository to a scratch name, then:
-
-```bash
-unset GH_REPO
-SCRATCH_REPO="lodestar-platform/scratch-rename-test"
-gh workflow run drift.yml -R "${SCRATCH_REPO}"
-sleep 20
-RUN_ID="$(gh run list --workflow drift.yml -R "${SCRATCH_REPO}" --limit 1 --json databaseId --jq '.[0].databaseId')"
-gh run watch "${RUN_ID}" -R "${SCRATCH_REPO}" --exit-status
-```
-
-Expect: the run ends green (the step 3 checks, with the scratch name). Then rename the repository back to `infra` and run
-the same dispatch once more with `lodestar-platform/infra`.
-
 ## 9. Notes
 
-- The organization must not get an OIDC subject template that drops `context` from the end of the subject: the planner's
-  condition reads it (`assertion.sub.matches(':(pull_request|ref:refs/heads/main)$')`).
+- The organization must not set any custom OIDC subject template: the planner's term
+  (`assertion.sub.matches('^repo:[^:]+:(pull_request|ref:refs/heads/main)$')`) expects GitHub's `repo:<...>:<context>`
+  format, and a custom template makes the planner fail closed.
 - `TF_GITHUB_REPOSITORY` is not read by any workflow after this phase, and `TF_SUB_CLAIM_PREFIX` is read only until L6.3.
   You delete both secrets after L6.3; nothing here deletes a secret.

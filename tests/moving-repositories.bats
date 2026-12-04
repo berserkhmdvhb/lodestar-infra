@@ -88,7 +88,7 @@ resources() { grep -cE "^resource \"$2\" \"$3\" \{" "$1"; }
   grep -qF '](moving-repositories.md)' "$ROOT/docs/operations/README.md"
   grep -qF 'TF_GITHUB_REPOSITORY' "$DOC"
   grep -qF 'TF_SUB_CLAIM_PREFIX' "$DOC"
-  grep -qF 'drops `context`' "$DOC"
+  grep -qF 'any custom OIDC subject template' "$DOC"
 }
 
 @test "CI dispatches carry the allow inputs the workflow defines, and the swap follows each repository's move" {
@@ -98,9 +98,30 @@ resources() { grep -cE "^resource \"$2\" \"$3\" \{" "$1"; }
   grep -qF -- '-f root=apps -f mode=apply -f allow_identity_change=true -f allow_privileged_iam=true' "$DOC"
   grep -qF 'dry run is therefore expected to end red' "$DOC"
   # the bootstrap swap comes before the service swap, and L6.3 only after every repository has moved
-  a="$(grep -n '^\*\*7a\. ' "$DOC" | cut -d: -f1)"
-  b="$(grep -n '^\*\*7b\. ' "$DOC" | cut -d: -f1)"
+  a="$(grep -n '^\*\*8a\. ' "$DOC" | cut -d: -f1)"
+  b="$(grep -n '^\*\*8b\. ' "$DOC" | cut -d: -f1)"
   [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]
   grep -qF 'L6.3 starts only when every repository' "$DOC"
   ! grep -qF 'gh secret set TF_GITHUB_OWNER_ID' <(sed -n "1,$((b - 1))p" "$DOC")
+}
+
+@test "the rename test comes before the transfer, the merge gate and the stale-plan cleanup are in the runbook" {
+  rn="$(grep -n '^## [0-9]*\. A rename test, before the transfer' "$DOC" | cut -d: -f1)"
+  tr="$(grep -n '^## [0-9]*\. The transfer' "$DOC" | cut -d: -f1)"
+  [ -n "$rn" ] && [ -n "$tr" ] && [ "$rn" -lt "$tr" ]
+  grep -qF 'only the by-ID members' "$DOC"
+  grep -qF "state list | grep -c '^module\\.applier\\[0\\]'" "$DOC"
+  grep -qF "state list | grep -c '^module\\.ci_planner'" "$DOC"
+  grep -qF 'rm -f bootstrap/moving.tfplan' "$DOC"
+  grep -qF '[[ -f bootstrap/prod/terraform.tfvars ]]' "$DOC"
+  run ! grep -E "^printf 'ci_github_transfer|>> *envs/apps" <(grep -F 'printf' "$DOC" | grep -vF "printf '\\n")
+  grep -qF 'Merge gate: L5.9 2a-2c ticked.' "$ROOT/docs/plans/2026-11-20-lodestar-infra-plan.md"
+}
+
+@test "the planner's subject term is anchored: the same pattern in the module, the tests and the runbook" {
+  p="^repo:[^:]+:(pull_request|ref:refs/heads/main)\$"
+  for f in modules/gcp-ci-planner/main.tf bootstrap/tests/bootstrap.tftest.hcl bootstrap/prod/tests/prod.tftest.hcl docs/operations/moving-repositories.md; do
+    grep -qF "matches('${p}')" "$ROOT/$f" || { echo "missing in $f"; return 1; }
+  done
+  run ! grep -rF "matches(':(pull_request" "$ROOT/modules" "$ROOT/bootstrap" "$ROOT/docs"
 }

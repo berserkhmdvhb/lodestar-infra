@@ -941,13 +941,13 @@ The repository ID survives both a rename and a transfer; the owner ID changes on
     `startsWith`) and check `attribute.workflow_home == 'self'` in the condition.
   - **The planner's subject term**
     (`assertion.sub in ['<prefix>:pull_request', '<prefix>:ref:refs/heads/main']`) becomes
-    `assertion.sub.matches(':(pull_request|ref:refs/heads/main)$')`. It has the same meaning: a job with no
+    `assertion.sub.matches('^repo:[^:]+:(pull_request|ref:refs/heads/main)$')`. It has the same meaning: a job with no
     environment, on a pull request or on main. Its owner and repository part is already checked by the ID terms. It is
     in the planner's condition in both modes (with and without `admits_apply`): the old subject members refused an
     environment-bound job in `plan.yml` or `drift.yml`, and the single `planner_repo` member would not.
 - **Additive first.** The new members are added beside the subject members; nothing is destroyed in this phase. The
   subject members, the `sub_claim_prefix` inputs and the old owner ID go in L6.3, after the transfer.
-- **Sequencing:** L5.9 2a to 2c and L4.8's owner acceptance are applied before this phase merges. Their expected counts
+- **Sequencing:** L5.9 2a to 2c and L4.8's owner acceptance are applied before this phase merges. Merge gate: L5.9 2a-2c ticked. Their expected counts
   assume the current modules and stay as they are. If 2c is still open when this phase merges, its count is 18 (the
   planner's and the applier's members by ID). Production is built later, so its counts (L5.9 step 5,
   `docs/production-runbook.md`) are the new modules' counts.

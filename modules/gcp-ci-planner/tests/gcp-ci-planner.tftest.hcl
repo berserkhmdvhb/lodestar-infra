@@ -19,12 +19,12 @@ variables {
   billing_account  = "000000-000000-000000"
 }
 
-run "condition_is_exact_and_escapes_the_repository_name" {
+run "condition_is_exact" {
   command = plan
 
   assert {
-    condition     = google_iam_workload_identity_pool_provider.ci.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.sub.matches(':(pull_request|ref:refs/heads/main)$') && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')"
-    error_message = "attribute condition must be the exact stored text, with the dots of the repository name escaped"
+    condition     = google_iam_workload_identity_pool_provider.ci.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.sub.matches('^repo:[^:]+:(pull_request|ref:refs/heads/main)$') && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')"
+    error_message = "attribute condition must be the exact stored text, with the owner and repository IDs and the workflow pins"
   }
 }
 
@@ -165,8 +165,8 @@ run "admits_apply_false_is_the_default_condition" {
   }
 
   assert {
-    condition     = google_iam_workload_identity_pool_provider.ci.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.sub.matches(':(pull_request|ref:refs/heads/main)$') && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')"
-    error_message = "admits_apply = false keeps today's condition byte for byte"
+    condition     = google_iam_workload_identity_pool_provider.ci.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.sub.matches('^repo:[^:]+:(pull_request|ref:refs/heads/main)$') && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')"
+    error_message = "admits_apply = false keeps the condition without the apply.yml clause"
   }
 }
 
@@ -178,7 +178,7 @@ run "admits_apply_true_is_two_exact_clauses_and_pins_the_subject" {
   }
 
   assert {
-    condition     = google_iam_workload_identity_pool_provider.ci.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.sub.matches(':(pull_request|ref:refs/heads/main)$') && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && ((assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')) || (assertion.event_name in ['push', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/apply\\\\.yml@refs/heads/main$')))"
+    condition     = google_iam_workload_identity_pool_provider.ci.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.sub.matches('^repo:[^:]+:(pull_request|ref:refs/heads/main)$') && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && ((assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')) || (assertion.event_name in ['push', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/apply\\\\.yml@refs/heads/main$')))"
     error_message = "exact condition: plan|drift clause as today, apply.yml on main only with push or workflow_dispatch, subject pinned"
   }
   assert {
@@ -258,7 +258,24 @@ run "both_modes_carry_the_subject_and_workflow_home_terms" {
   command = plan
 
   assert {
-    condition     = strcontains(google_iam_workload_identity_pool_provider.ci.attribute_condition, "assertion.sub.matches(':(pull_request|ref:refs/heads/main)$') && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/')")
+    condition     = strcontains(google_iam_workload_identity_pool_provider.ci.attribute_condition, "assertion.sub.matches('^repo:[^:]+:(pull_request|ref:refs/heads/main)$') && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/')")
     error_message = "admits_apply=false: the subject term keeps environment-bound jobs out of the planner_repo member"
+  }
+}
+
+run "subject_pattern_matches_only_jobs_without_an_environment" {
+  command = plan
+
+  assert {
+    condition = alltrue([for s in ["repo:o@1/r@2:pull_request", "repo:o@1/r@2:ref:refs/heads/main"] :
+      can(regex(regex("assertion\\.sub\\.matches\\('([^']+)'\\)", google_iam_workload_identity_pool_provider.ci.attribute_condition)[0], s))
+    ])
+    error_message = "a pull request job and a main job match"
+  }
+  assert {
+    condition = !anytrue([for s in ["repo:o@1/r@2:environment:pull_request", "repo:o@1/r@2:ref:refs/heads/feature", "repo:o@1/r@2:environment:x"] :
+      can(regex(regex("assertion\\.sub\\.matches\\('([^']+)'\\)", google_iam_workload_identity_pool_provider.ci.attribute_condition)[0], s))
+    ])
+    error_message = "an environment job, or any other ref, does not match"
   }
 }

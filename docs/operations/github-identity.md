@@ -45,6 +45,8 @@ first.
 
 ### 6.2 The immutable OIDC subject prefix
 
+A rename or a transfer changes the subject, so a member written on it stops matching. The by-ID members (keyed on the repository ID, which a rename and a transfer keep) survive both: see [moving-repositories.md](moving-repositories.md).
+
 GitHub repositories created after 2026-07-15 use **immutable subjects** by default, and so do repositories
 **renamed or transferred** after that date ([GitHub changelog, 2026-04-23](https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens)). The prefix contains the names, so a rename changes it: read it again and rebind. The token's `sub` claim is
 then `repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:<env>`, not `repo:<owner>/<repo>:environment:<env>`.

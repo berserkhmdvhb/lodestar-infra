@@ -12,7 +12,7 @@ locals {
     "attribute.repo_env" = "assertion.repository_id + '/' + assertion.environment"
   }
 
-  # The owner term takes an optional second ID for a transfer; the repository is pinned by its ID, not its name.
+  # The owner term takes an optional second ID for a transfer; the repository is pinned by its ID, and the workflow file must be this repository's own (startsWith on the repository claim).
   owner_term     = var.github_transfer_owner_id == "" ? "assertion.repository_owner_id=='${var.github_owner_id}'" : "assertion.repository_owner_id in ['${var.github_owner_id}', '${var.github_transfer_owner_id}']"
   base_condition = "${local.owner_term} && assertion.repository_id=='${var.github_repo_id}'"
 
