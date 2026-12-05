@@ -1,8 +1,8 @@
 # Copy to terraform.tfvars (git-ignored; never commit it). Placeholders only here.
 project_id          = "your-project-id"
 project_number      = "123456789012"
-github_repository   = "example-owner/example-repo"
 github_owner_id     = "111111111"
+# github_transfer_owner_id = ""   # only while the repository moves to another owner
 github_repo_id      = "222222222"
 sub_claim_prefix    = "repo:example-owner/example-repo"
 billing_account     = "000000-000000-000000"

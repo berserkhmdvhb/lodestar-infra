@@ -50,7 +50,8 @@ MOVES=(
 PM="modules/gcp-ci-planner/main.tf"
 
 @test "planner imports: the addresses match the module's resources one to one" {
-  want="$(sed -nE 's/^resource "([a-z_]+)" "([a-z_]+)" \{$/module.ci_planner.\1.\2/p' "$ROOT/$PM" | LC_ALL=C sort)"
+  # wif_by_id (L6.1) is new in this phase: created, never imported.
+  want="$(sed -nE 's/^resource "([a-z_]+)" "([a-z_]+)" \{$/module.ci_planner.\1.\2/p' "$ROOT/$PM" | grep -v '\.wif_by_id$' | LC_ALL=C sort)"
   got="$(sed -nE 's/^[[:space:]]+to[[:space:]]*=[[:space:]]*(module\.ci_planner\.[a-z_]+\.[a-z_]+)(\[each\.key\])?$/\1/p' "$B/imports.tf" | LC_ALL=C sort)"
   [ -n "$want" ]
   [ "$got" = "$want" ] || { diff <(echo "$want") <(echo "$got"); false; }
@@ -85,10 +86,10 @@ PM="modules/gcp-ci-planner/main.tf"
 
 @test "the planner's call keeps today's inputs, and the applier is behind its flag" {
   grep -qE '^module "ci_planner" \{' "$B/ci.tf"
-  for s in 'github_repository = var.ci_github_repository' 'github_owner_id   = var.ci_github_owner_id' \
-    'github_repo_id    = var.ci_github_repo_id' 'sub_claim_prefix  = var.ci_sub_claim_prefix' \
-    'state_bucket      = module.state.state_bucket' 'state_kms_key_id  = module.state.kms_key_id' \
-    'billing_account   = var.billing_account' 'admits_apply      = var.planner_admits_apply'; do
+  for s in 'github_owner_id          = var.ci_github_owner_id' 'github_transfer_owner_id = var.ci_github_transfer_owner_id' \
+    'github_repo_id           = var.ci_github_repo_id' 'sub_claim_prefix         = var.ci_sub_claim_prefix' \
+    'state_bucket             = module.state.state_bucket' 'state_kms_key_id         = module.state.kms_key_id' \
+    'billing_account          = var.billing_account' 'admits_apply             = var.planner_admits_apply'; do
     grep -qF "  $s" "$B/ci.tf" || { echo "missing: $s"; false; }
   done
   grep -qF 'count  = var.enable_applier ? 1 : 0' "$B/ci.tf"

@@ -66,8 +66,8 @@ module "github_wif" {
 
   project_id                 = var.project_id
   project_number             = var.project_number
-  github_repository          = var.github_repository
   github_owner_id            = var.github_owner_id
+  github_transfer_owner_id   = var.github_transfer_owner_id
   github_repo_id             = var.github_repo_id
   sub_claim_prefix           = var.sub_claim_prefix
   environments               = local.environments

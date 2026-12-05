@@ -3,11 +3,11 @@
 mock_provider "google" {}
 
 variables {
-  project_id           = "your-production-project-id"
-  project_number       = "123456789012"
-  billing_account      = "000000-000000-000000"
-  state_bucket         = "your-unique-production-tofu-state-bucket"
-  state_kms_key_id     = "projects/your-production-project-id/locations/europe-west1/keyRings/r/cryptoKeys/k"
+  project_id       = "your-production-project-id"
+  project_number   = "123456789012"
+  billing_account  = "000000-000000-000000"
+  state_bucket     = "your-unique-production-tofu-state-bucket"
+  state_kms_key_id = "projects/your-production-project-id/locations/europe-west1/keyRings/r/cryptoKeys/k"
   services = {
     web = {
       service_name        = "your-service-name"
@@ -127,11 +127,11 @@ run "identity_wiring_per_service" {
   command = plan
 
   assert {
-    condition     = module.github_wif["web"].provider_attribute_condition == "assertion.repository_owner_id=='111111111' && assertion.repository_id=='222222222' && assertion.environment=='production' && assertion.job_workflow_ref.matches('^example-owner/example-repo/\\\\.github/workflows/(deploy|deploy-ops)\\\\.yml@refs/(heads/main|tags/v.*)$')"
+    condition     = module.github_wif["web"].provider_attribute_condition == "assertion.repository_owner_id=='111111111' && assertion.repository_id=='222222222' && assertion.environment=='production' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(deploy|deploy-ops)\\\\.yml@refs/(heads/main|tags/v.*)$')"
     error_message = "web pool condition"
   }
   assert {
-    condition     = module.github_wif["site"].provider_attribute_condition == "assertion.repository_owner_id=='111111111' && assertion.repository_id=='444444444' && assertion.environment=='production' && assertion.job_workflow_ref.matches('^example-owner/example\\\\.site/\\\\.github/workflows/(deploy|deploy-ops)\\\\.yml@refs/(heads/main|tags/v.*)$')"
+    condition     = module.github_wif["site"].provider_attribute_condition == "assertion.repository_owner_id=='111111111' && assertion.repository_id=='444444444' && assertion.environment=='production' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(deploy|deploy-ops)\\\\.yml@refs/(heads/main|tags/v.*)$')"
     error_message = "site pool condition"
   }
   assert {
@@ -167,11 +167,11 @@ run "drift_identity_per_service" {
     error_message = "one drift reader per service"
   }
   assert {
-    condition     = module.github_wif["web"].drift_condition == { production = "assertion.repository_owner_id=='111111111' && assertion.repository_id=='222222222' && assertion.environment=='drift-production' && assertion.job_workflow_ref.matches('^example-owner/example-repo/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')" }
+    condition     = module.github_wif["web"].drift_condition == { production = "assertion.repository_owner_id=='111111111' && assertion.repository_id=='222222222' && assertion.environment=='drift-production' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')" }
     error_message = "web drift condition admits only its repository, drift-production and drift.yml on main"
   }
   assert {
-    condition     = module.github_wif["site"].drift_condition == { production = "assertion.repository_owner_id=='111111111' && assertion.repository_id=='444444444' && assertion.environment=='drift-production' && assertion.job_workflow_ref.matches('^example-owner/example\\\\.site/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')" }
+    condition     = module.github_wif["site"].drift_condition == { production = "assertion.repository_owner_id=='111111111' && assertion.repository_id=='444444444' && assertion.environment=='drift-production' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')" }
     error_message = "site drift condition"
   }
   assert {
@@ -291,6 +291,43 @@ run "mismatched_prefix_rejected" {
   variables {
     services = {
       a-svc = { service_name = "one-name", github_repository = "o/a", github_owner_id = "1", github_repo_id = "2", sub_claim_prefix = "repo:o@1/a@3", deployer_account_id = "gh-deployer-a", secret_keys = [] }
+    }
+  }
+  expect_failures = [var.services]
+}
+
+run "swapped_owner_ids_keep_the_old_prefix_valid" {
+  command = plan
+  variables {
+    services = {
+      web = {
+        service_name             = "your-service-name"
+        github_repository        = "example-owner/example-repo"
+        github_owner_id          = "999999999"
+        github_transfer_owner_id = "111111111"
+        github_repo_id           = "222222222"
+        sub_claim_prefix         = "repo:example-owner@111111111/example-repo@222222222"
+        deployer_account_id      = "gh-deployer-web"
+        secret_keys              = ["stats-pass"]
+      }
+      site = {
+        service_name        = "your-site-name"
+        github_repository   = "example-owner/example.site"
+        github_owner_id     = "111111111"
+        github_repo_id      = "444444444"
+        sub_claim_prefix    = "repo:example-owner@111111111/example.site@444444444"
+        deployer_account_id = "gh-deployer-site"
+        secret_keys         = ["stats-pass", "api-key"]
+      }
+    }
+  }
+}
+
+run "prefix_matching_neither_owner_rejected" {
+  command = plan
+  variables {
+    services = {
+      a-svc = { service_name = "one-name", github_repository = "o/a", github_owner_id = "9", github_transfer_owner_id = "8", github_repo_id = "2", sub_claim_prefix = "repo:o@1/a@2", deployer_account_id = "gh-deployer-a", secret_keys = [] }
     }
   }
   expect_failures = [var.services]

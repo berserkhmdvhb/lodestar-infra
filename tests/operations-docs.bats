@@ -237,10 +237,10 @@ links_resolve() {
     'Plan: 0 to add, 0 to change, 0 to destroy, 12 to forget.' \
     'Plan: 16 to add, 1 to change, 0 to destroy.' \
     'Plan: 0 to add, 1 to change, 0 to destroy, 0 to replace.' \
-    'Plan: 39 to add, 0 to change, 0 to destroy.'; do
+    'Plan: 41 to add, 0 to change, 0 to destroy.'; do
     grep -qF -- "$line" <<<"$r" || { echo "missing: $line"; return 1; }
   done
-  grep -qF 'Plan: 39 to add, 0 to change, 0 to destroy.' "$ROOT/docs/production-runbook.md"
+  grep -qF 'Plan: 41 to add, 0 to change, 0 to destroy.' "$ROOT/docs/production-runbook.md"
 }
 
 @test "ci-applies.md: the exit codes, the issue, the superseded rule, force-unlock and the risks are covered" {
@@ -328,7 +328,8 @@ para() { awk -v a="$2" -v b="$3" 'index($0, b) == 1 && on {exit} index($0, a) ==
   doc="$NEWDIR/ci-applies.md"
   imp="$(imports "$ROOT/bootstrap/imports.tf")"
   [ "$imp" -gt 0 ]
-  adds="$(applier_adds "$ROOT/modules/gcp-ci-applier/roles/apps.json")"
+  # 2c is applied before L6.1 merges, so the applier's wif_by_id (added in L6.1) is not in its count.
+  adds="$(($(applier_adds "$ROOT/modules/gcp-ci-applier/roles/apps.json") - 1))"
   s2a="$(para "$doc" '**2a.' '**2b.')"
   s2b="$(para "$doc" '**2b.' '**2c.')"
   s2c="$(para "$doc" '**2c.' '**2d.')"
@@ -339,7 +340,7 @@ para() { awk -v a="$2" -v b="$3" 'index($0, b) == 1 && on {exit} index($0, a) ==
   grep -qF "Plan: ${adds} to add, 1 to change, 0 to destroy." <<<"$s2c" || { echo "2c: not ${adds} to add"; return 1; }
   grep -qF "Resources: ${adds} added, 1 changed, 0 destroyed." <<<"$s2c"
   apis="$(grep -E '^  for_each = toset\(\[' "$ROOT/bootstrap/prod/main.tf" | grep -oE '"[^"]*"' | wc -l)"
-  prod="$((apis + 3 + imp + 1 + $(applier_adds "$ROOT/modules/gcp-ci-applier/roles/prod.json")))"
+  prod="$((apis + 3 + imp + 1 + 1 + $(applier_adds "$ROOT/modules/gcp-ci-applier/roles/prod.json")))"
   grep -qF "Plan: ${prod} to add, 0 to change, 0 to destroy." <<<"$(section "$doc" '^### Step 5: ')" || { echo "step 5: not ${prod}"; return 1; }
   grep -qF "Plan: ${prod} to add, 0 to change, 0 to destroy." "$ROOT/docs/production-runbook.md"
   grep -qF "Resources: ${prod} added, 0 changed, 0 destroyed." "$ROOT/docs/production-runbook.md"

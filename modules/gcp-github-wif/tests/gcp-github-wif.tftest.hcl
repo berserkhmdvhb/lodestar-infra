@@ -9,19 +9,18 @@ mock_provider "google" {
 }
 
 variables {
-  project_id        = "your-project-id"
-  project_number    = "123456789"
-  github_repository = "example-owner/example-repo"
-  github_owner_id   = "123"
-  github_repo_id    = "456"
-  sub_claim_prefix  = "repo:example-owner@123/example-repo@456"
+  project_id       = "your-project-id"
+  project_number   = "123456789"
+  github_owner_id  = "123"
+  github_repo_id   = "456"
+  sub_claim_prefix = "repo:example-owner@123/example-repo@456"
 }
 
 run "condition_is_exact_and_has_both_ids" {
   command = plan
 
   assert {
-    condition     = google_iam_workload_identity_pool_provider.github.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.job_workflow_ref.matches('^example-owner/example-repo/\\\\.github/workflows/(deploy|deploy-ops)\\\\.yml@refs/(heads/main|tags/v.*)$')"
+    condition     = google_iam_workload_identity_pool_provider.github.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(deploy|deploy-ops)\\\\.yml@refs/(heads/main|tags/v.*)$')"
     error_message = "attribute condition must be the exact stored text"
   }
   assert {
@@ -44,6 +43,7 @@ run "condition_is_exact_and_has_both_ids" {
       "attribute.repository_id"       = "assertion.repository_id"
       "attribute.job_workflow_ref"    = "assertion.job_workflow_ref"
       "attribute.ref"                 = "assertion.ref"
+      "attribute.repo_env"            = "assertion.repository_id + '/' + assertion.environment"
     })
     error_message = "attribute mapping"
   }
@@ -142,7 +142,7 @@ run "previews_enabled" {
     condition = (
       google_iam_workload_identity_pool_provider.preview[0].workload_identity_pool_provider_id == "github-oidc-preview"
       && google_iam_workload_identity_pool_provider.preview[0].display_name == "GitHub OIDC (previews)"
-      && google_iam_workload_identity_pool_provider.preview[0].attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='preview' && assertion.job_workflow_ref.matches('^example-owner/example-repo/\\\\.github/workflows/preview\\\\.yml@refs/(pull/[0-9]+/merge|heads/main)$')"
+      && google_iam_workload_identity_pool_provider.preview[0].attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='preview' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/preview\\\\.yml@refs/(pull/[0-9]+/merge|heads/main)$')"
     )
     error_message = "preview provider and exact condition"
   }
@@ -179,7 +179,7 @@ run "drift_enabled" {
     condition = alltrue([for e, p in google_iam_workload_identity_pool_provider.drift :
       p.workload_identity_pool_provider_id == "github-oidc-drift-${e}"
       && p.display_name == "GitHub OIDC (drift ${e})"
-      && p.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='drift-${e}' && assertion.job_workflow_ref.matches('^example-owner/example-repo/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')"
+      && p.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='drift-${e}' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')"
     ])
     error_message = "drift providers and exact conditions"
   }
@@ -266,62 +266,6 @@ run "ids_must_be_digits" {
   expect_failures = [var.project_number, var.github_owner_id]
 }
 
-run "repository_must_look_like_owner_repo" {
-  command = plan
-
-  variables {
-    github_repository = "no-slash"
-  }
-
-  expect_failures = [var.github_repository]
-}
-
-run "repository_with_extra_slash_rejected" {
-  command = plan
-
-  variables {
-    github_repository = "a/b/c"
-  }
-
-  expect_failures = [var.github_repository]
-}
-
-run "underscore_repository_renders_unescaped" {
-  command = plan
-
-  variables {
-    github_repository = "example_owner/name_with_underscores"
-    enable_previews   = true
-    enable_drift      = true
-  }
-
-  assert {
-    condition     = google_iam_workload_identity_pool_provider.github.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.job_workflow_ref.matches('^example_owner/name_with_underscores/\\\\.github/workflows/(deploy|deploy-ops)\\\\.yml@refs/(heads/main|tags/v.*)$')"
-    error_message = "main condition must be byte-identical for a name without regex metacharacters"
-  }
-  assert {
-    condition     = google_iam_workload_identity_pool_provider.preview[0].attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='preview' && assertion.job_workflow_ref.matches('^example_owner/name_with_underscores/\\\\.github/workflows/preview\\\\.yml@refs/(pull/[0-9]+/merge|heads/main)$')"
-    error_message = "preview condition must be byte-identical for a name without regex metacharacters"
-  }
-  assert {
-    condition     = google_iam_workload_identity_pool_provider.drift["dev"].attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='drift-dev' && assertion.job_workflow_ref.matches('^example_owner/name_with_underscores/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')"
-    error_message = "drift condition must be byte-identical for a name without regex metacharacters"
-  }
-}
-
-run "dot_in_repository_is_regex_escaped" {
-  command = plan
-
-  variables {
-    github_repository = "example-owner/example.repo"
-  }
-
-  assert {
-    condition     = strcontains(google_iam_workload_identity_pool_provider.github.attribute_condition, "matches('^example-owner/example\\\\.repo/")
-    error_message = "a dot in the repository name must be escaped like in gcp-ci-planner"
-  }
-}
-
 # L4.1: allowed_environment and deployer IDs. Defaults render today's exact values (also asserted above).
 run "defaults_have_no_environment_term_and_todays_deployer_ids" {
   command = plan
@@ -347,7 +291,7 @@ run "production_provider_admits_only_the_production_environment" {
   }
 
   assert {
-    condition     = google_iam_workload_identity_pool_provider.github.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='production' && assertion.job_workflow_ref.matches('^example-owner/example-repo/\\\\.github/workflows/(deploy|deploy-ops)\\\\.yml@refs/(heads/main|tags/v.*)$')"
+    condition     = google_iam_workload_identity_pool_provider.github.attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='production' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(deploy|deploy-ops)\\\\.yml@refs/(heads/main|tags/v.*)$')"
     error_message = "exact condition with the environment term"
   }
   assert {
@@ -367,7 +311,6 @@ run "second_repository_gets_its_own_pool_and_condition" {
   command = plan
 
   variables {
-    github_repository    = "example-owner/other-repo"
     github_repo_id       = "789"
     sub_claim_prefix     = "repo:example-owner@123/other-repo@789"
     environments         = ["production"]
@@ -377,7 +320,7 @@ run "second_repository_gets_its_own_pool_and_condition" {
   }
 
   assert {
-    condition     = strcontains(google_iam_workload_identity_pool_provider.github.attribute_condition, "assertion.repository_id=='789' && assertion.environment=='production'") && strcontains(google_iam_workload_identity_pool_provider.github.attribute_condition, "'^example-owner/other-repo/")
+    condition     = strcontains(google_iam_workload_identity_pool_provider.github.attribute_condition, "assertion.repository_id=='789' && assertion.environment=='production'") && strcontains(google_iam_workload_identity_pool_provider.github.attribute_condition, "'^[^/]+/[^/]+/")
     error_message = "the second repository's provider pins its own repository ID"
   }
   assert {
@@ -501,7 +444,7 @@ run "production_call_with_drift_on_production_passes_with_exact_identity" {
     error_message = "exactly one drift provider and reader"
   }
   assert {
-    condition     = google_iam_workload_identity_pool_provider.drift["production"].attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='drift-production' && assertion.job_workflow_ref.matches('^example-owner/example-repo/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')"
+    condition     = google_iam_workload_identity_pool_provider.drift["production"].attribute_condition == "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && assertion.environment=='drift-production' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')"
     error_message = "drift condition: this repository, drift-production, drift.yml on main"
   }
   assert {
@@ -595,4 +538,86 @@ run "default_deployer_id_too_long_is_refused" {
   }
 
   expect_failures = [var.deployer_account_ids]
+}
+
+run "owner_term_has_two_ids_during_a_transfer" {
+  command = plan
+
+  variables {
+    github_transfer_owner_id = "789"
+    enable_previews          = true
+    enable_drift             = true
+  }
+
+  assert {
+    condition = alltrue([for c in [
+      google_iam_workload_identity_pool_provider.github.attribute_condition,
+      google_iam_workload_identity_pool_provider.preview[0].attribute_condition,
+      google_iam_workload_identity_pool_provider.drift["dev"].attribute_condition,
+    ] : startswith(c, "assertion.repository_owner_id in ['123', '789'] && assertion.repository_id=='456' && ")])
+    error_message = "every provider's owner term lists both owner IDs"
+  }
+}
+
+run "no_condition_contains_the_repository_name" {
+  command = plan
+
+  variables {
+    enable_previews = true
+    enable_drift    = true
+  }
+
+  assert {
+    condition = alltrue([for c in [
+      google_iam_workload_identity_pool_provider.github.attribute_condition,
+      google_iam_workload_identity_pool_provider.preview[0].attribute_condition,
+      google_iam_workload_identity_pool_provider.drift["dev"].attribute_condition,
+    ] : !strcontains(c, "example-repo")])
+    error_message = "no condition may carry the repository name"
+  }
+}
+
+run "repo_env_attribute_and_members_by_id" {
+  command = plan
+
+  variables {
+    enable_previews = true
+    enable_drift    = true
+  }
+
+  assert {
+    condition = alltrue([for m in [
+      google_iam_workload_identity_pool_provider.github.attribute_mapping,
+      google_iam_workload_identity_pool_provider.preview[0].attribute_mapping,
+      google_iam_workload_identity_pool_provider.drift["dev"].attribute_mapping,
+    ] : m["attribute.repo_env"] == "assertion.repository_id + '/' + assertion.environment"])
+    error_message = "attribute.repo_env on the deploy, preview and drift providers"
+  }
+  assert {
+    condition = (
+      toset([for m in google_service_account_iam_member.wif_by_id : m.member]) == toset([
+        "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github/attribute.repo_env/456/dev",
+        "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github/attribute.repo_env/456/qa",
+        "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github/attribute.repo_env/456/production",
+      ])
+      && google_service_account_iam_member.preview_wif_by_id[0].member == "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github/attribute.repo_env/456/preview"
+      && toset([for m in google_service_account_iam_member.drift_wif_by_id : m.member]) == toset([
+        "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github/attribute.repo_env/456/drift-dev",
+        "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github/attribute.repo_env/456/drift-qa",
+        "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github/attribute.repo_env/456/drift-production",
+      ])
+      && alltrue([for m in concat(values(google_service_account_iam_member.wif_by_id), google_service_account_iam_member.preview_wif_by_id, values(google_service_account_iam_member.drift_wif_by_id)) : m.role == "roles/iam.workloadIdentityUser"])
+    )
+    error_message = "exact principalSet members on the repository ID"
+  }
+}
+
+run "transfer_owner_id_must_be_digits" {
+  command = plan
+
+  variables {
+    github_transfer_owner_id = "abc"
+  }
+
+  expect_failures = [var.github_transfer_owner_id]
 }
