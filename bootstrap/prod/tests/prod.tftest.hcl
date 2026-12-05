@@ -89,7 +89,7 @@ run "defaults_planner_unchanged_no_applier" {
   command = plan
 
   assert {
-    condition     = module.ci_planner.ci_attribute_condition == "assertion.repository_owner_id=='111111111' && assertion.repository_id=='333333333' && assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^example-owner/example-infra-repo/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')"
+    condition     = module.ci_planner.ci_attribute_condition == "assertion.repository_owner_id=='111111111' && assertion.repository_id=='333333333' && assertion.sub.matches('^repo:[^:]+:(pull_request|ref:refs/heads/main)$') && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')"
     error_message = "today's planner condition"
   }
   assert {
@@ -117,7 +117,7 @@ run "planner_admits_apply" {
   }
 
   assert {
-    condition     = strcontains(module.ci_planner.ci_attribute_condition, "assertion.job_workflow_ref == 'example-owner/example-infra-repo/.github/workflows/apply.yml@refs/heads/main'")
+    condition     = strcontains(module.ci_planner.ci_attribute_condition, "assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/apply\\\\.yml@refs/heads/main$')")
     error_message = "the condition admits apply.yml on main"
   }
 }
@@ -165,4 +165,29 @@ run "no_placeholder_survives" {
     condition     = !strcontains(jsonencode(local.applier_roles), "$${") && strcontains(jsonencode(local.applier_roles), "projects/my-project-id/locations/europe-west1")
     error_message = "every placeholder in roles/prod.json is substituted"
   }
+}
+
+run "swapped_owner_ids_keep_the_old_prefix_valid" {
+  command = plan
+
+  variables {
+    ci_github_owner_id          = "444444444"
+    ci_github_transfer_owner_id = "111111111"
+  }
+
+  assert {
+    condition     = strcontains(module.ci_planner.ci_attribute_condition, "in ['444444444', '111111111']")
+    error_message = "the organization's ID is the main owner and the old owner is the second"
+  }
+}
+
+run "prefix_matching_neither_owner_rejected" {
+  command = plan
+
+  variables {
+    ci_github_owner_id          = "444444444"
+    ci_github_transfer_owner_id = "555555555"
+  }
+
+  expect_failures = [var.ci_sub_claim_prefix]
 }

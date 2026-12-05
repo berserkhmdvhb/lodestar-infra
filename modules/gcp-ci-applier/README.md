@@ -5,10 +5,13 @@ The keyless identity that applies a reviewed plan from CI (`apply.yml`). It has 
 shared pool a pull request job naming the environment could mint the applier's principal through the planner's
 provider. One pool per trust boundary closes that.
 
-- The provider condition pins the owner ID and repository ID, the events `push` and `workflow_dispatch`, and
-  `job_workflow_ref` exactly `<owner>/<repo>/.github/workflows/apply.yml@refs/heads/main` (dots escaped).
-- The service account `tofu-applier` has one impersonation member:
-  `<sub_claim_prefix>:environment:infra-apply-<root>`, so only a job that passed the environment's approval gate.
+- The provider condition pins the owner ID (and `github_transfer_owner_id`, while set) and the repository ID, the
+  events `push` and `workflow_dispatch`, a workflow file of this repository (`job_workflow_ref` starts with the
+  repository claim) and `job_workflow_ref` matching `^[^/]+/[^/]+/\.github/workflows/apply\.yml@refs/heads/main$`.
+  No name is in the condition.
+- The service account `tofu-applier` has two impersonation members, both only for a job that passed the
+  environment's approval gate: `attribute.repo_env/<repo id>/infra-apply-<root>` (survives a rename and a transfer) and,
+  until L6.3, `<sub_claim_prefix>:environment:infra-apply-<root>`.
 - `project_roles` are bound as they are. Each `iam_admin_roles` binding carries an IAM condition,
   `modifiedGrantsByRole ... hasOnly(grantable_roles[<that role>])`, so it can grant or revoke only the roles of its
   own list (one list per binding, at most 10). An empty list becomes `hasOnly(['none'])`, which admits no grant
@@ -19,8 +22,8 @@ provider. One pool per trust boundary closes that.
 - `roles/storage.objectAdmin` on the state bucket (the lock), `roles/cloudkms.cryptoKeyEncrypterDecrypter` on the
   state key, and `billing_roles` (may be empty) on the billing account. Never Owner or Editor.
 
-Inputs: `project_id`, `project_number`, `github_repository`, `github_owner_id`, `github_repo_id`,
-`sub_claim_prefix`, `root` (`apps` or `prod`), `project_roles`, `iam_admin_roles`, `grantable_roles`,
+Inputs: `project_id`, `project_number`, `github_owner_id`, `github_repo_id`,
+`sub_claim_prefix`, `github_transfer_owner_id` (default empty), `root` (`apps` or `prod`), `project_roles`, `iam_admin_roles`, `grantable_roles`,
 `state_bucket`, `state_kms_key_id`, `billing_account`, `billing_roles`; optional `resource_conditions` (`{}`), `pool_id` (`github-infra-apply`), `pool_display_name` and
 `provider_id` (`lodestar-infra-apply-<root>`). Outputs: `applier_workload_identity_provider`,
 `applier_service_account`, `applier_attribute_condition`.

@@ -30,7 +30,7 @@ name: Apply
 # Comments and issues come from comment-plan-<root> and report-<root>, which hold no cloud credential and run no
 # tofu; the jobs with id-token: write hold no write-scoped GitHub token except actions: write on the apply jobs.
 # Never on pull_request: the planner's and the applier's WIF conditions admit only push and workflow_dispatch of
-# this file on main, and the applier only the subject of its environment. Setup: docs/ci-identity-runbook.md.
+# this repository's apply.yml on main, and the applier only the subject of its environment. Setup: docs/ci-identity-runbook.md.
 on:
   push:
     branches: [main]
@@ -148,7 +148,6 @@ jobs:
           TF_BILLING_ACCOUNT: ${{ secrets.TF_BILLING_ACCOUNT }}
           TF_BUDGET_ID: ${{ secrets.TF_BUDGET_ID }}
           TF_BUDGET_DISPLAY_NAME: ${{ secrets.TF_BUDGET_DISPLAY_NAME }}
-          TF_GITHUB_REPOSITORY: ${{ secrets.TF_GITHUB_REPOSITORY }}
           TF_GITHUB_OWNER_ID: ${{ secrets.TF_GITHUB_OWNER_ID }}
           TF_GITHUB_REPO_ID: ${{ secrets.TF_GITHUB_REPO_ID }}
           TF_SUB_CLAIM_PREFIX: ${{ secrets.TF_SUB_CLAIM_PREFIX }}
@@ -159,7 +158,7 @@ jobs:
         run: |
           missing=0
           for name in GCP_CI_WIF_PROVIDER GCP_CI_SA TF_PROJECT_ID TF_PROJECT_NUMBER TF_BILLING_ACCOUNT TF_BUDGET_ID \
-            TF_BUDGET_DISPLAY_NAME TF_GITHUB_REPOSITORY TF_GITHUB_OWNER_ID TF_GITHUB_REPO_ID TF_SUB_CLAIM_PREFIX \
+            TF_BUDGET_DISPLAY_NAME TF_GITHUB_OWNER_ID TF_GITHUB_REPO_ID TF_SUB_CLAIM_PREFIX \
             TF_STATE_BUCKET TF_STATE_KMS_KEY_ID \
             TF_REGION TF_ZONE; do
             if [[ -z "${!name}" ]]; then missing=1; fi
@@ -206,8 +205,8 @@ jobs:
           TF_VAR_billing_account: ${{ secrets.TF_BILLING_ACCOUNT }}
           TF_VAR_budget_id: ${{ secrets.TF_BUDGET_ID }}
           TF_VAR_budget_display_name: ${{ secrets.TF_BUDGET_DISPLAY_NAME }}
-          TF_VAR_github_repository: ${{ secrets.TF_GITHUB_REPOSITORY }}
           TF_VAR_github_owner_id: ${{ secrets.TF_GITHUB_OWNER_ID }}
+          TF_VAR_github_transfer_owner_id: ${{ secrets.TF_GITHUB_TRANSFER_OWNER_ID }}
           TF_VAR_github_repo_id: ${{ secrets.TF_GITHUB_REPO_ID }}
           TF_VAR_sub_claim_prefix: ${{ secrets.TF_SUB_CLAIM_PREFIX }}
           TF_VAR_state_bucket: ${{ secrets.TF_STATE_BUCKET }}
@@ -236,8 +235,8 @@ jobs:
           TF_VAR_billing_account: ${{ secrets.TF_BILLING_ACCOUNT }}
           TF_VAR_budget_id: ${{ secrets.TF_BUDGET_ID }}
           TF_VAR_budget_display_name: ${{ secrets.TF_BUDGET_DISPLAY_NAME }}
-          TF_VAR_github_repository: ${{ secrets.TF_GITHUB_REPOSITORY }}
           TF_VAR_github_owner_id: ${{ secrets.TF_GITHUB_OWNER_ID }}
+          TF_VAR_github_transfer_owner_id: ${{ secrets.TF_GITHUB_TRANSFER_OWNER_ID }}
           TF_VAR_github_repo_id: ${{ secrets.TF_GITHUB_REPO_ID }}
           TF_VAR_sub_claim_prefix: ${{ secrets.TF_SUB_CLAIM_PREFIX }}
           TF_VAR_state_bucket: ${{ secrets.TF_STATE_BUCKET }}
@@ -597,7 +596,6 @@ jobs:
           TF_BILLING_ACCOUNT: ${{ secrets.TF_BILLING_ACCOUNT }}
           TF_BUDGET_ID: ${{ secrets.TF_BUDGET_ID }}
           TF_BUDGET_DISPLAY_NAME: ${{ secrets.TF_BUDGET_DISPLAY_NAME }}
-          TF_GITHUB_REPOSITORY: ${{ secrets.TF_GITHUB_REPOSITORY }}
           TF_GITHUB_OWNER_ID: ${{ secrets.TF_GITHUB_OWNER_ID }}
           TF_GITHUB_REPO_ID: ${{ secrets.TF_GITHUB_REPO_ID }}
           TF_SUB_CLAIM_PREFIX: ${{ secrets.TF_SUB_CLAIM_PREFIX }}
@@ -608,7 +606,7 @@ jobs:
         run: |
           missing=""
           for name in APPLY_WIF_PROVIDER APPLY_SA TF_PROJECT_ID TF_PROJECT_NUMBER TF_BILLING_ACCOUNT TF_BUDGET_ID \
-            TF_BUDGET_DISPLAY_NAME TF_GITHUB_REPOSITORY TF_GITHUB_OWNER_ID TF_GITHUB_REPO_ID TF_SUB_CLAIM_PREFIX \
+            TF_BUDGET_DISPLAY_NAME TF_GITHUB_OWNER_ID TF_GITHUB_REPO_ID TF_SUB_CLAIM_PREFIX \
             TF_STATE_BUCKET TF_STATE_KMS_KEY_ID \
             TF_REGION TF_ZONE; do
             if [[ -z "${!name}" ]]; then missing="${missing} ${name}"; fi
@@ -647,8 +645,8 @@ jobs:
           TF_VAR_billing_account: ${{ secrets.TF_BILLING_ACCOUNT }}
           TF_VAR_budget_id: ${{ secrets.TF_BUDGET_ID }}
           TF_VAR_budget_display_name: ${{ secrets.TF_BUDGET_DISPLAY_NAME }}
-          TF_VAR_github_repository: ${{ secrets.TF_GITHUB_REPOSITORY }}
           TF_VAR_github_owner_id: ${{ secrets.TF_GITHUB_OWNER_ID }}
+          TF_VAR_github_transfer_owner_id: ${{ secrets.TF_GITHUB_TRANSFER_OWNER_ID }}
           TF_VAR_github_repo_id: ${{ secrets.TF_GITHUB_REPO_ID }}
           TF_VAR_sub_claim_prefix: ${{ secrets.TF_SUB_CLAIM_PREFIX }}
           TF_VAR_state_bucket: ${{ secrets.TF_STATE_BUCKET }}

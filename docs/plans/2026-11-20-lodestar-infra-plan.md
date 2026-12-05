@@ -878,7 +878,8 @@ with mock providers.
 
 ### Task L5.9: The owner's rollout (owner-run; ticked as each step is done)
 Per §5.12, from `docs/operations/ci-applies.md`:
-- [ ] **1. Phase 5 merged,** with `APPLY_ENABLED` unset.
+- [x] **1. Phase 5 merged,** with `APPLY_ENABLED` unset. *Executed (2026-11-28): squash-merged as 44abc02; the
+  post-merge Apply run skipped every job.*
 - [ ] **2a. `bootstrap/`, flags false:** 12 to import, 0 to add, 1 to change (`google_project_service.cloudbilling`:
   `disable_on_destroy` and `disable_dependent_services`, state only), 0 to destroy. Any create is a stop.
 - [ ] **2b. `envs/apps`:** the planner leaves the state, 0 to destroy, then `No changes`.
@@ -895,6 +896,157 @@ A whole-branch review on the most capable model and its single fix wave, a CI-pa
 actionlint and zizmor), the plan ticked, then the push and PR on the owner's approval.
 
 **Executed (2026-11-28):** the whole-branch review of 187f15a..ff01495 on the most capable model found no Critical, 1 Important (the bootstrap reminder missed bootstrap-only modules) and 6 Minor. One fix wave, bed43e4, fixed them all; it also reorders the apply job so every script runs from the approved commit, and turns an empty allowed list into `hasOnly(['none'])` with a lint step in 2c. Its scoped re-review: all addressed. The controller's CI-parity replay in a fresh clone (credentials blocked): fmt, validate, tflint, checkov (115/0), test (261/261), shellcheck, secrets and actions all green. gitleaks is clean on 41 commits, the authorship is noreply only, and no owner value appears in added lines. Waiting for the owner's approval to push and open the PR.
+
+## Phase 6: CI logins that survive a rename or a transfer (added 2026-12-04)
+
+The repositories move into the GitHub organization `lodestar-platform`, and their names lose the `lodestar` prefix. Today
+every CI login breaks when that happens. A rename on 2026-12-04 was rejected by the attribute condition, and the owner
+renamed the repository back.
+
+**Why logins break.** Each provider's condition checks the numeric owner and repository IDs, which is right. Two other
+parts carry names or the owner ID:
+- **The workflow pin** matches `job_workflow_ref` against `<owner>/<repo>/.github/workflows/…`, so the names are in it.
+- **The IAM members** are subjects. Both repositories use GitHub's immutable subject,
+  `repo:<owner>@<owner id>/<repo>@<repo id>:<context>`. It carries both names and the owner ID, so a rename or a transfer
+  changes every subject.
+
+The repository ID survives both a rename and a transfer; the owner ID changes on a transfer.
+
+**Decisions:**
+- **Members are keyed on the repository ID only**, as `principalSet://…/attribute.<name>/<value>` members on mapped
+  attributes:
+  - Providers whose jobs always run in a GitHub environment (deploy, preview, drift and the applier) map
+    `attribute.repo_env = assertion.repository_id + '/' + assertion.environment`. Their members are
+    `attribute.repo_env/<repo id>/<environment>`.
+  - The planner's jobs run without an environment, so the planner maps `attribute.planner_repo =
+    assertion.repository_id` and binds `attribute.planner_repo/<repo id>`. (The applier has a pool of its own,
+    `github-infra-apply`.)
+  - The mappings use only documented CEL: field selection and `+` concatenation, as in Google's AWS mapping example. A
+    token without an environment maps no `repo_env`, matches no member, and is refused.
+- **The conditions:**
+  - **Owner:** the owner term accepts an optional second owner ID, for the transfer. With it set, the term is
+    `assertion.repository_owner_id in ['<id>', '<transfer id>']`; unset, the term stays as it is.
+  - **Repository ID:** unchanged.
+  - **The workflow pin** has two parts:
+    - `assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/')`: the workflow file is this
+      repository's own. The repository ID belongs to the calling repository, while `job_workflow_ref` names a called
+      reusable workflow, which could live anywhere. Without this term, a branch could call another repository's
+      `deploy.yml@main` and receive the deploy account; the old name pin refused that. Both claims carry the current
+      name, so the term survives a rename and a transfer.
+    - `job_workflow_ref.matches('^[^/]+/[^/]+/\.github/workflows/<file>@<ref>$')`, with the same files and refs as
+      today.
+
+    Google documents `+` in mappings. If its API refuses `+` in a condition, the in-place update fails, the old
+    condition stays, and the fallback is to map `attribute.workflow_home` (`'self'` or `'other'`, computed with the same
+    `startsWith`) and check `attribute.workflow_home == 'self'` in the condition.
+  - **The planner's subject term**
+    (`assertion.sub in ['<prefix>:pull_request', '<prefix>:ref:refs/heads/main']`) becomes
+    `assertion.sub.matches('^repo:[^:]+:(pull_request|ref:refs/heads/main)$')`. It has the same meaning: a job with no
+    environment, on a pull request or on main. Its owner and repository part is already checked by the ID terms. It is
+    in the planner's condition in both modes (with and without `admits_apply`): the old subject members refused an
+    environment-bound job in `plan.yml` or `drift.yml`, and the single `planner_repo` member would not.
+- **Additive first.** The new members are added beside the subject members; nothing is destroyed in this phase. The
+  subject members, the `sub_claim_prefix` inputs and the old owner ID go in L6.3, after the transfer.
+- **Sequencing:** L5.9 2a to 2c and L4.8's owner acceptance are applied before this phase merges. Merge gate: L5.9 2a-2c ticked. Their expected counts
+  assume the current modules and stay as they are. Production is built later, so its counts (L5.9 step 5,
+  `docs/production-runbook.md`) are the new modules' counts.
+
+### Task L6.1: The modules
+**Files:** `modules/gcp-github-wif`, `modules/gcp-ci-planner`, `modules/gcp-ci-applier`: `main.tf`, `variables.tf`,
+`outputs.tf`, `tests/*.tftest.hcl`.
+- [x] A `github_transfer_owner_id` input in each module: a string, default `""`, validated as empty or digits.
+- [x] The owner term, the workflow pins and the planner's subject term, as decided above, in every provider: the
+  deploy, preview and drift providers in `gcp-github-wif`, the planner's `ci` provider and the applier.
+- [x] The mappings: `attribute.repo_env` on the deploy, preview, drift and applier providers; `attribute.planner_repo`
+  on the planner's provider. The existing mappings stay.
+- [x] New `google_service_account_iam_member` resources beside each subject member, with the same keys and the same
+  role, and `principalSet` members built from the pool's name and the repository ID. The existing members are untouched.
+- [x] **Tests:**
+  - every exact condition string updated;
+  - a run with `github_transfer_owner_id` set asserts the two-ID owner term;
+  - a run asserts that no condition contains the repository name;
+  - a run asserts each new member's exact `principalSet` string;
+  - the validation rejects a non-numeric transfer ID;
+  - `make check` passes.
+
+**Executed (2026-12-04):** 71d865a and the fix round d877d5c. The task review found one Critical: without the name, a reusable
+workflow from any repository satisfied the pin, so every condition now also requires `job_workflow_ref` to start with
+the calling repository's workflows path. It found two Important issues: the planner's subject term was missing without `admits_apply`, and
+the counts in the docs were wrong (apps 2c stays 16, `bootstrap/prod` 41, `envs/prod` 11 per service). The scoped re-review addressed all
+three, with no new breakage. `make check` passes with credentials blocked: tofu test 215/215, bats 261. Deferred to the
+phase review: stale test names about escaping the repository name, and a comment at `gcp-github-wif/main.tf:15`.
+
+### Task L6.2: The roots, CI and the runbook
+**Files:** `bootstrap/`, `bootstrap/prod/`, `envs/apps/`, `envs/prod/` (variables, module calls, tests),
+`.github/workflows/{plan,drift,apply}.yml`, `docs/operations/` (a new page and its index entry), `tests/`.
+- [x] Each root passes a transfer owner ID to its module calls. The name follows the root's existing pattern
+  (`ci_github_transfer_owner_id` in the bootstrap roots, `github_transfer_owner_id` in `envs/apps`, an optional field
+  of each service in `envs/prod`), with default `""`.
+- [x] The workflows pass it from a new secret, `TF_GITHUB_TRANSFER_OWNER_ID`, beside every
+  `TF_VAR_*github_owner_id` line. Unset, the secret is an empty string and the conditions keep one owner.
+- [x] An input that no longer feeds anything (for example a repository-name input used only by the old pins) is
+  removed, with its `TF_VAR_` lines, example tfvars and tests. Each removal is listed in the report.
+- [x] **The runbook** `docs/operations/moving-repositories.md`:
+  - the owner sets the transfer ID in the untracked tfvars and in the secret;
+  - the apply order is `bootstrap/`, `bootstrap/prod/`, `envs/apps`, `envs/prod`, with each root's expected counts
+    (in-place provider updates and member adds, 0 to destroy);
+  - before the transfer: a `drift.yml` dispatch and a pull request plan still log in;
+  - the transfer itself, in the order the platform design gives: infra, then the template once its release App moves;
+  - after the transfer: the same checks, then the owner-ID swap, per identity: the bootstrap roots after infra's
+    move, each service's identities only after that service's repository has moved (see L6.3);
+  - a rename test: rename to a scratch name, run the checks, rename back.
+- [x] `make check` passes, plus actionlint and zizmor on the changed workflows.
+
+**Executed (2026-12-04):** c736636, 1cb11d6 and e2a1887, a fmt fix in 129c9ef, and the fix round 8bb6045. The task review
+confirmed every count from the code and the workflow wiring. It found one Critical: the `sub_claim_prefix` validations
+blocked the owner-ID swap, so they now accept either owner ID, with swapped and neither-matches tests. It found two
+Important: the CI dispatch needed the `allow_identity_change` and `allow_privileged_iam` inputs, and the swap must follow
+each repository's own move. The scoped re-review addressed all three, with no new breakage. `make check` passes with
+credentials blocked: tofu test 215/215, bats 270. `ci_github_repository` and `services[*].github_repository` stay for the
+prefix validation until L6.3. Deferred to the phase review: the runbook's minor items (file guards, environment secrets
+in the step 6 check, the PR plan in the rename test, a weak `envs/prod` count assertion, a `mode=plan` hint in 7b) and
+`expect_failures` runs for the transfer-ID validations.
+
+### Task L6.3: Remove the transition (after every repository has moved)
+Each identity's owner ID is swapped only after its own repository has moved and passed its checks: the bootstrap roots
+after infra, and each service's identities (`envs/apps`, `envs/prod`) after that service's repository. L6.3 starts only
+when every repository whose identity lives here has moved.
+- [ ] The subject members, every `sub_claim_prefix` input and its secret, and `github_transfer_owner_id` removed. The
+  import blocks keyed by subject are removed too (they are in state since L5.9 2a). So are the remaining
+  `github_repository` inputs (`ci_github_repository`, `services[*].github_repository`) and the docs that still set or
+  require `TF_GITHUB_REPOSITORY` (`docs/import-runbook.md`, `docs/ci-identity-runbook.md`, `docs/operations/opentofu.md`).
+- [ ] The owner's apply shows only destroys of subject members and in-place condition updates.
+
+### Task L6.4: The owner's rollout (owner-run)
+- [ ] L6.1 and L6.2 merged after L5.9 2c, with `APPLY_ENABLED` as the owner left it.
+- [ ] The applies in the runbook's order, each with its expected counts.
+- [ ] Per repository: the checks before the transfer, the rename test (only the by-ID members can match), the transfer,
+  the checks after it, then that repository's owner-ID swap.
+- [ ] L6.3 merged and applied, once every repository has moved.
+
+### Phase 6 close
+A whole-branch review on the most capable model and its single fix wave, a CI-parity replay (`make check`, actionlint,
+zizmor) with provider credentials blocked, the plan ticked, then the push and PR on the owner's approval.
+
+**Executed (2026-12-04), for L6.1 and L6.2:** the whole-branch review of 44abc02..e23249d, on the most capable model, found
+no Critical and four Important issues:
+- the planner's subject term was unanchored (an environment named `pull_request` matched);
+- before the transfer, the by-ID members were never exercised;
+- the merge gate on L5.9 2a-2c was missing;
+- the module READMEs were stale.
+
+It also found seven Minor issues. One fix wave, 8bb3f0f, fixed them all plus the deferred minors it triaged as "fix before merge". Its scoped
+re-review: all addressed, no new breakage. A last scoped pass, 2236961, fixed the residuals:
+- a rename test before each service repository's move;
+- a check that no custom OIDC subject template exists;
+- both `APPLY_ENABLED` paths;
+- the pinned tools on PATH;
+- default-format subject samples in the pattern test.
+
+The CI-parity replay in a fresh clone at 8bb3f0f, with credentials blocked, passed: fmt, validate, tflint, checkov 115/0, tofu
+test, bats 272/272, shellcheck, gitleaks, actionlint and zizmor. `make check` passes again at 2236961. gitleaks is clean
+on the 15 commits, the authorship is noreply only, and no owner value appears in added lines or messages. Merge gate: L5.9 2a-2c ticked.
+Waiting for the owner's approval to push and open the PR.
 
 ## Carried from the setup-guide fixes (2026-11-25)
 

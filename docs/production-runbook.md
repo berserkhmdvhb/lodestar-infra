@@ -245,15 +245,15 @@ tofu -chdir=bootstrap/prod init
 tofu -chdir=bootstrap/prod plan -out=bootstrap-prod.tfplan
 ```
 
-Expect: `Plan: 39 to add, 0 to change, 0 to destroy.` The 39, all creates, are computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses:
+Expect: `Plan: 41 to add, 0 to change, 0 to destroy.` The 41, all creates, are computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses:
 
 | Address | Resources |
 | --- | --- |
 | `google_project_service.apis` | 7: Cloud KMS, Cloud Storage, Service Usage, Cloud Resource Manager, IAM, IAM Credentials, STS |
 | `module.state` | 3: the key ring, the key and the bucket |
-| `module.ci_planner` | 12: the pool `github-infra`, its provider, `tofu-planner`, 2 Workload Identity bindings, 3 project roles, the bucket and key grants, the Cloud Billing API and the billing viewer grant |
+| `module.ci_planner` | 13: the pool `github-infra`, its provider, `tofu-planner`, 2 Workload Identity bindings by subject and 1 by repository ID, 3 project roles, the bucket and key grants, the Cloud Billing API and the billing viewer grant |
 | `module.connect_role` | 1: the custom role every deployer holds (defined here, so CI can grant it but never edit it) |
-| `module.applier[0]` | 16: the pool `github-infra-apply`, its provider, `tofu-applier`, 1 Workload Identity binding, 3 project roles, 6 conditioned IAM-admin roles, the bucket and key grants and 1 billing role |
+| `module.applier[0]` | 17: the pool `github-infra-apply`, its provider, `tofu-applier`, 2 Workload Identity bindings (by subject and by repository ID), 3 project roles, 6 conditioned IAM-admin roles, the bucket and key grants and 1 billing role |
 
 A different number: stop and paste the plan. A count per address:
 `tofu -chdir=bootstrap/prod show -no-color bootstrap-prod.tfplan | awk '/ will be created$/ {split($2, a, "."); print a[1] "." a[2]}' | sort | uniq -c`.
@@ -265,7 +265,7 @@ tofu -chdir=bootstrap/prod apply bootstrap-prod.tfplan
 rm -f bootstrap/prod/bootstrap-prod.tfplan
 ```
 
-Expect: `Apply complete! Resources: 39 added, 0 changed, 0 destroyed.` If it fails with `SERVICE_DISABLED` right after an
+Expect: `Apply complete! Resources: 41 added, 0 changed, 0 destroyed.` If it fails with `SERVICE_DISABLED` right after an
 API was enabled (often `cloudbilling.googleapis.com` on a billing grant): wait 2 to 3 minutes, then plan again into a
 new file (the old file is stale: delete it) and apply that. The state is a plain local `terraform.tfstate` until step 2.2.
 
@@ -398,16 +398,16 @@ The L4.3 report counted 51 resources for 2 services (one with 1 secret key, one 
 | `gke_secrets_key` | 3: key ring, key, the GKE service agent's grant | once per root |
 | `platform_secrets` | 2: the tunnel token container and its grant | once per root |
 | `budget` | 1 | once per root |
-| `github_wif["<key>"]` | 9 each: 5 for the deploy identity and 4 for the drift reader (L4.8) | per service |
+| `github_wif["<key>"]` | 11 each: 6 for the deploy identity and 5 for the drift reader (L4.8, with the bindings by repository ID) | per service |
 | `secrets["<key>"]` | 1 each (the conditional grant) plus 1 per secret key | per service, per key |
 
 The custom role and the CI planner (13 of the report's resources) now live in `bootstrap/prod` (step 2). The fixed
 part is 9 + 4 + 2 + 2 + 3 + 2 + 1 = 23 (computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses). With S services and K secret keys in total:
 
-`N = 23 + 10 * S + K`
+`N = 23 + 12 * S + K`
 
-Check against the report: S = 2, K = 3 gives 23 + 20 + 3 = 46 (51 before the drift readers of L4.8 and the move of
-those 13). For three services with 1, 2 and 1 keys, S = 3 and K = 4, so N = 23 + 30 + 4 = 57. This count is derived from the report's inventory, not read from a run: if the
+Check against the report: S = 2, K = 3 gives 23 + 24 + 3 = 50 (51 before the drift readers of L4.8 and the move of
+those 13). For three services with 1, 2 and 1 keys, S = 3 and K = 4, so N = 23 + 36 + 4 = 63. This count is derived from the report's inventory, not read from a run: if the
 number of your plan differs, compare the per-module counts below before deciding; only a destroy or a replace is a
 hard stop (3.4).
 
@@ -416,7 +416,7 @@ hard stop (3.4).
 ```bash
 S="$(printf 'length(var.services)' | tofu -chdir=envs/prod console)"
 K="$(printf 'length(flatten([for s in values(var.services) : s.secret_keys]))' | tofu -chdir=envs/prod console)"
-printf 'S=%s K=%s N=%s\n' "${S}" "${K}" "$(( 23 + 10 * S + K ))"
+printf 'S=%s K=%s N=%s\n' "${S}" "${K}" "$(( 23 + 12 * S + K ))"
 ```
 
 Expect: your S and K, and N equal to the `Plan: N to add` of 3.2. If they differ:
@@ -425,7 +425,7 @@ Expect: your S and K, and N equal to the `Plan: N to add` of 3.2. If they differ
 tofu -chdir=envs/prod show -no-color prod.tfplan | awk '/ will be created$/ {split($2, a, "."); print a[1] "." a[2]}' | sort | uniq -c
 ```
 
-Expect: one count per module as in the table (for example `9 module.github_wif["web"]`). A module with a different
+Expect: one count per module as in the table (for example `11 module.github_wif["web"]`). A module with a different
 count tells you which resource is missing or extra; paste it.
 
 ### 3.4 Nothing may be destroyed or replaced
