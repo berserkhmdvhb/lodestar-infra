@@ -383,6 +383,8 @@ tofu -chdir=bootstrap show -no-color ci-move.tfplan | grep -E 'will be updated i
 Expect: `Plan: 12 to import, 0 to add, 1 to change, 0 to destroy.`, then `0`, then exactly one line,
 `# module.ci_planner.google_project_service.cloudbilling will be updated in-place` (it gains
 `disable_on_destroy` and `disable_dependent_services`, which the importer leaves unset: state only, no API call).
+With the pinned google provider (8.12.0) the importer already reads both, so the plan may instead show
+`0 to change` and no in-place line (as it did on 2026-12-05); either is fine.
 Stop on any create (any address under `module.ci_planner` created means an import id is wrong), any other change, or
 any destroy.
 
@@ -394,7 +396,8 @@ rm -f bootstrap/ci-move.tfplan
 tofu -chdir=bootstrap plan
 ```
 
-Expect: `Apply complete! Resources: 12 imported, 0 added, 1 changed, 0 destroyed.`, then `No changes.`
+Expect: `Apply complete! Resources: 12 imported, 0 added, 1 changed, 0 destroyed.` (`0 changed` when the plan showed
+`0 to change`), then `No changes.`
 
 **2b. `envs/apps`, the release.** `envs/apps` forgets the planner without destroying it (the `removed` block). Its
 three `ci_*` tfvars lines are now bootstrap's; remove them first, or every plan warns about undeclared variables.

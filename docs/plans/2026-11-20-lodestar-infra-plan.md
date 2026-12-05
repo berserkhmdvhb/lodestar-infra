@@ -47,7 +47,8 @@
 | 2 | Cloudflare | L2.0 to L2.3 | L2.0 built (PR #7, 2026-11-27); the owner sets Cloudflare up by hand first, then L2.1 to L2.3 import it |
 | 3 | Environments, CI and docs | L3.1 to L3.3 | not started (largely superseded by L1.5 to L1.7 and phase 4) |
 | 4 | A separate production environment | L4.1 to L4.7 | L4.1 to L4.5 built and reviewed (PR #10, 2026-11-27); the owner applies after the Cloudflare setup; L4.6 and L4.7 after production is live |
-| 5 | CI applies (plan in CI, the owner approves, CI applies) | L5.1 onward | L5.1 to L5.8 built and reviewed (2026-11-28, branch docs/ci-applies-design, not pushed); final review clean after 1 fix wave; L5.9 is the owner's rollout, after the merge |
+| 5 | CI applies (plan in CI, the owner approves, CI applies) | L5.1 onward | L5.1 to L5.8 merged (PR #14, 2026-11-28); L5.9 steps 1 to 4 done (2026-12-05): CI applies are live (`APPLY_ENABLED=true`, the owner approves each apply). Step 5 waits for production |
+| 6 | CI logins that survive a rename or a transfer | L6.1 to L6.4 | L6.1 and L6.2 merged (PR #19) and applied (2026-12-05). This repository moved to `lodestar-platform/infra` the same day, and its bootstrap owner swap is applied. Next: the template's move and its `envs/apps` swap, then L6.3 |
 
 ### Task L0.1: Scaffold
 **Files:** `README.md` (purpose, layout, the apply workflow, links to the guides), `LICENSE` (Apache-2.0), `.gitignore`, `.pre-commit-config.yaml` (tofu fmt and validate, tflint, checkov, gitleaks), `tools/pins.tsv` and `scripts/tools.sh` (checksum-verified install into `.tools/bin` of tofu, tflint and checkov through `uv tool`), and a `Makefile` (`tools fmt validate lint test check`).
@@ -880,15 +881,30 @@ with mock providers.
 Per §5.12, from `docs/operations/ci-applies.md`:
 - [x] **1. Phase 5 merged,** with `APPLY_ENABLED` unset. *Executed (2026-11-28): squash-merged as 44abc02; the
   post-merge Apply run skipped every job.*
-- [ ] **2a. `bootstrap/`, flags false:** 12 to import, 0 to add, 1 to change (`google_project_service.cloudbilling`:
+- [x] **2a. `bootstrap/`, flags false:** 12 to import, 0 to add, 1 to change (`google_project_service.cloudbilling`:
   `disable_on_destroy` and `disable_dependent_services`, state only), 0 to destroy. Any create is a stop.
-- [ ] **2b. `envs/apps`:** the planner leaves the state, 0 to destroy, then `No changes`.
-- [ ] **2c. `bootstrap/`, `planner_admits_apply = true`, `enable_applier = true`:** adds for the applier, 1 in-place
-  update, 0 to destroy.
-- [ ] **2d. Environments and secrets:** `github-settings.sh --apply`, then the `infra-apply-apps` secrets set.
-- [ ] **3.** `APPLY_ENABLED=plan`, then a dispatch with `mode=plan`, `root=apps`: `No changes`.
-- [ ] **4.** `APPLY_ENABLED=true`; a first harmless change, through merge, approve and apply. Verify reports
-  `No changes`.
+  *Executed (2026-12-05, by the owner):* `Plan: 12 to import, 0 to add, 0 to change, 0 to destroy.`, then
+  `Resources: 12 imported, 0 added, 0 changed, 0 destroyed.` and `No changes.` The pinned google provider (8.12.0)
+  already reads both cloudbilling fields on import, so the one predicted in-place change did not appear; the runbook
+  now accepts either count.
+  Phase 6 (PR #19) had been merged first, so 2a to 2c ran from 535a3f9, the last commit before it (from 44abc02 to
+  535a3f9 there are no `.tf` changes, so every count above held).
+- [x] **2b. `envs/apps`:** the planner leaves the state, 0 to destroy, then `No changes`. *Executed (2026-12-05, by
+  the owner, at 535a3f9):* 12 to forget, 0 to destroy, then `No changes.`
+- [x] **2c. `bootstrap/`, `planner_admits_apply = true`, `enable_applier = true`:** adds for the applier, 1 in-place
+  update, 0 to destroy. *Executed (2026-12-05, by the owner, at 535a3f9):* 16 added, 1 changed, 0 destroyed; the lint
+  step printed `0` for every allowed list.
+- [x] **2d. Environments and secrets:** `github-settings.sh --apply`, then the `infra-apply-apps` secrets set.
+  *Executed (2026-12-05, by the owner, from main):* the settings apply (which now also turns on auto-merge, PR #21)
+  and the two `infra-apply-apps` secrets, piped from the bootstrap outputs.
+- [x] **3.** `APPLY_ENABLED=plan`, then a dispatch with `mode=plan`, `root=apps`: `No changes`. *Executed
+  (2026-12-05), after Phase 6's applies:* run 47530084998 planned `envs/apps` only, with 0 guard hits and no approval
+  asked. The log scan found none of the tfvars values in the run's log. The step summary can't be read through the
+  API, so a drift run right after it (47530285422) confirmed `envs/apps` had no changes.
+- [x] **4.** `APPLY_ENABLED=true`; a first harmless change, through merge, approve and apply. Verify reports
+  `No changes`. *Executed (2026-12-05):* PR #24 (a description on the GKE node service account). The owner approved
+  Apply run 47540146413: `Apply: 0 added, 1 changed, 0 destroyed.`, `Verify: No changes.` The log scan found none of
+  the tfvars values or bootstrap outputs. `APPLY_ENABLED` stays `true`.
 - [ ] **5. Prod:** the same steps, when production is built (`bootstrap/prod`, `infra-apply-prod`).
 
 ### Phase 5 close
@@ -1018,10 +1034,39 @@ when every repository whose identity lives here has moved.
 - [ ] The owner's apply shows only destroys of subject members and in-place condition updates.
 
 ### Task L6.4: The owner's rollout (owner-run)
-- [ ] L6.1 and L6.2 merged after L5.9 2c, with `APPLY_ENABLED` as the owner left it.
-- [ ] The applies in the runbook's order, each with its expected counts.
+- [x] L6.1 and L6.2 merged after L5.9 2c, with `APPLY_ENABLED` as the owner left it. *Executed (2026-12-05):* PR #19
+  was merged (3313266) before L5.9 2a; nothing was planned or applied on that push (`APPLY_ENABLED` unset). The gate
+  was kept by running L5.9 2a to 2c from 535a3f9, the commit before the merge, and only then the applies below from
+  main.
+- [x] The applies in the runbook's order, each with its expected counts. *Executed (2026-12-05):*
+  - `bootstrap/`: 2 added, 2 changed, 0 destroyed, then `No changes`.
+  - `envs/apps`: 5 added, 3 changed, 0 destroyed, then `No changes`.
+  - Google accepted the new conditions (`+` and `startsWith`).
+  - `envs/prod` and `bootstrap/prod` are not built.
 - [ ] Per repository: the checks before the transfer, the rename test (only the by-ID members can match), the transfer,
-  the checks after it, then that repository's owner-ID swap.
+  the checks after it, then that repository's owner-ID swap. *Executed for this repository (2026-12-05), from the
+  agent's terminal, on the owner's confirmation of each listed command:*
+  - **Checks before the transfer:**
+    - drift was green;
+    - no custom OIDC subject template on the repository or the organization;
+    - the organization's allow-list already covered the 7 actions.
+  - **Rename test, as `scratch-rename-test`:**
+    - drift was green, and its login step ran;
+    - PR #25's plan passed;
+    - the owner approved its apply (run 47550573505): `Apply: 0 added, 1 changed, 0 destroyed.`, `Verify: No changes.`
+  - **Transfer** to `lodestar-platform/infra`:
+    - the repository ID is unchanged;
+    - the secrets, variables, environments and their secrets, the ruleset, the settings and the environments'
+      reviewer and branch rules all came along;
+    - Actions now use the organization's allow-list, which covers every action used here.
+  - **Checks after the transfer:**
+    - drift was green;
+    - PR #26's plan passed (it was closed unmerged);
+    - a rename to `lodestar-platform/scratch-rename-test` kept drift green.
+  - **Swap (step 8a):** `bootstrap/` 0 added, 2 changed, 0 destroyed. The two owner IDs traded places in both
+    conditions and nothing else changed. `No changes` afterwards, and drift was green.
+
+  The template follows after its release App moves; its `envs/apps` swap (step 8b) comes after its own checks.
 - [ ] L6.3 merged and applied, once every repository has moved.
 
 ### Phase 6 close
