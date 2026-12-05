@@ -117,7 +117,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           TITLE: Drift detected in envs/apps
         run: |
-          number="$(gh issue list --state open --author app/github-actions --limit 100 --json number,title \
+          number="$(gh issue list --state open --author 'github-actions[bot]' --limit 100 --json number,title \
             --jq "[.[] | select(.title == \"${TITLE}\")][0].number // empty")"
           if [[ "${EXITCODE}" == "0" ]]; then
             if [[ -n "${number}" ]]; then
@@ -231,7 +231,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           TITLE: Drift detected in envs/prod
         run: |
-          number="$(gh issue list --state open --author app/github-actions --limit 100 --json number,title \
+          number="$(gh issue list --state open --author 'github-actions[bot]' --limit 100 --json number,title \
             --jq "[.[] | select(.title == \"${TITLE}\")][0].number // empty")"
           if [[ "${EXITCODE}" == "0" ]]; then
             if [[ -n "${number}" ]]; then
