@@ -11,7 +11,7 @@ resource "google_service_account" "nodes" {
   project      = var.project_id
   account_id   = var.account_id
   display_name = var.display_name
-  description  = "Identity of the GKE nodes, for node logging and monitoring only. Workloads use their own service accounts."
+  description  = "Identity of the GKE nodes, for node logging and monitoring only. Workloads use their own service accounts through Workload Identity."
 }
 
 resource "google_project_iam_member" "nodes" {
