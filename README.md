@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/lodestar-platform/.github/main/brand/icons/infra-256.png" alt="" width="112" align="right">
+
 # lodestar-infra
 
 The shared platform for Kynosura and the fullstack template, as code: a GKE cluster and the
