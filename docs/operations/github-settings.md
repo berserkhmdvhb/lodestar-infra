@@ -268,7 +268,9 @@ bash scripts/github-settings.sh --apply
 
 Expect: after it, `main` takes pull requests only: squash merges, both checks green and up to date, no force
 push, no deletion, no bypass; secret scanning with push protection, Dependabot alerts and security updates, and
-private vulnerability reporting are on. A failure prints GitHub's error body and stops.
+private vulnerability reporting are on. A pull request offers **Enable auto-merge**, which merges it once every
+required check passes, and **Update branch** whenever it is behind `main`. A failure prints GitHub's error body
+and stops.
 
 **Conventional Commits** is the commit and PR-title format `type(scope): summary` (`feat`, `fix`, `docs`,
 `chore`, ...; a `!` marks a breaking change). The squash merge takes the PR *title* as the commit message on
