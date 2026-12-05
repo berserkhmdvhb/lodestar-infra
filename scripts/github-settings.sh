@@ -90,10 +90,11 @@ if [[ "$OWNER_OK" == false ]]; then
   echo "# warning: $ORG_MSG"
 fi
 
-# Repository settings: squash merges only, branches deleted on merge, secret scanning and push protection.
+# Repository settings: squash merges only, branches deleted on merge, auto-merge (it waits for every required check),
+# the Update branch button whenever a branch is behind, secret scanning and push protection.
 call PATCH "/repos/$REPO" '{
   "allow_squash_merge": true, "allow_merge_commit": false, "allow_rebase_merge": false,
-  "delete_branch_on_merge": true,
+  "delete_branch_on_merge": true, "allow_auto_merge": true, "allow_update_branch": true,
   "squash_merge_commit_title": "PR_TITLE", "squash_merge_commit_message": "PR_BODY",
   "security_and_analysis": {
     "secret_scanning": {"status": "enabled"},

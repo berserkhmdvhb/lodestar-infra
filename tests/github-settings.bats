@@ -131,12 +131,14 @@ ruleset_json() { grep -m1 '"name":"main"' <<<"$output"; }
   [ "$(jq -r .enforcement <<<"$j")" = active ]
 }
 
-@test "repo settings: squash only, delete branch on merge, secret scanning, push protection" {
+@test "repo settings: squash only, delete branch on merge, auto-merge, branch updates, secret scanning, push protection" {
   run bash "$SCRIPT"
   [[ "$output" == *'"allow_squash_merge":true'* ]]
   [[ "$output" == *'"allow_merge_commit":false'* ]]
   [[ "$output" == *'"allow_rebase_merge":false'* ]]
   [[ "$output" == *'"delete_branch_on_merge":true'* ]]
+  [[ "$output" == *'"allow_auto_merge":true'* ]]
+  [[ "$output" == *'"allow_update_branch":true'* ]]
   [[ "$output" == *secret_scanning_push_protection* ]]
   [[ "$output" == *private-vulnerability-reporting* ]]
   [[ "$output" == *vulnerability-alerts* ]]
