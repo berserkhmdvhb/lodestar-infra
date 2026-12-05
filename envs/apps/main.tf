@@ -77,6 +77,7 @@ module "github_wif" {
   drift_environments         = ["dev", "qa"] # production moves to envs/prod
 }
 
+#
 # The CI planner moved to bootstrap/ (imported there first). This forgets it here without destroying it:
 # the plan shows 0 to destroy and 12 to forget.
 removed {
