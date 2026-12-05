@@ -86,7 +86,7 @@ refs() { grep -oE '(secrets|vars)\.[A-Za-z0-9_]+' <<<"$1" | sort -u; }
   grep -qx '          TITLE: Drift detected in envs/apps' <<<"$(job drift.yml drift)"
   grep -qx '          TITLE: Drift detected in envs/prod' <<<"$(job drift.yml drift-prod)"
   for spec in drift:apps drift-prod:prod; do
-    grep -q -- '--author app/github-actions' <<<"$(job drift.yml "${spec%%:*}")"
+    grep -qF -- "--author 'github-actions[bot]'" <<<"$(job drift.yml "${spec%%:*}")"
   done
 }
 
@@ -322,7 +322,7 @@ tfvars() { grep -E '^ +TF_VAR_[a-z_]+: ' <<<"$1" | sed 's/^ *//' | sort -u; }
     c="$(job "$A" "report-${r}")"
     grep -qx "    needs: apply-${r}" <<<"$c"
     grep -qx "          TITLE: Apply failed in envs/${r}" <<<"$c"
-    grep -q -- '--author app/github-actions' <<<"$c"
+    grep -qF -- "--author 'github-actions[bot]'" <<<"$c"
     grep -q 'commits/${SHA}/pulls' <<<"$c"
     grep -qx "      SUMMARY: \${{ needs.apply-${r}.outputs.summary }}" <<<"$c"
     c="$(job "$A" "comment-plan-${r}")"
@@ -567,4 +567,10 @@ STUB
       PATH="$BATS_TEST_TMPDIR/bin:$PATH" bash -e -o pipefail -c "$cc"
     grep -qx "### envs/${r}: plan, waiting for approval" "$BATS_TEST_TMPDIR/body"
   done
+}
+
+@test "issue lookups filter by the bot's login: gh's --author takes github-actions[bot], app/github-actions matches nothing" {
+  run grep -rn -- '--author app/' "$ROOT/.github/workflows"
+  [ "$status" -eq 1 ]
+  [ "$(grep -rhoF -- "--author 'github-actions[bot]'" "$ROOT/.github/workflows" | wc -l)" -eq 4 ]
 }
