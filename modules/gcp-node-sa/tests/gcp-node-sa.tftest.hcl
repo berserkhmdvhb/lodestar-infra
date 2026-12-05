@@ -13,6 +13,10 @@ run "default_is_one_default_node_role" {
     error_message = "service account defaults"
   }
   assert {
+    condition     = strcontains(google_service_account.nodes.description, "GKE nodes")
+    error_message = "the description says the account is the nodes' identity"
+  }
+  assert {
     condition     = toset([for b in google_project_iam_member.nodes : b.role]) == toset(["roles/container.defaultNodeServiceAccount"]) && length(google_project_iam_member.nodes) == 1
     error_message = "exactly the default node role"
   }
