@@ -48,7 +48,7 @@
 | 3 | Environments, CI and docs | L3.1 to L3.3 | not started (largely superseded by L1.5 to L1.7 and phase 4) |
 | 4 | A separate production environment | L4.1 to L4.7 | L4.1 to L4.5 built and reviewed (PR #10, 2026-11-27); the owner applies after the Cloudflare setup; L4.6 and L4.7 after production is live |
 | 5 | CI applies (plan in CI, the owner approves, CI applies) | L5.1 onward | L5.1 to L5.8 merged (PR #14, 2026-11-28); L5.9 steps 1 to 4 done (2026-12-05): CI applies are live (`APPLY_ENABLED=true`, the owner approves each apply). Step 5 waits for production |
-| 6 | CI logins that survive a rename or a transfer | L6.1 to L6.4 | L6.1 and L6.2 merged (PR #19) and applied (2026-12-05). This repository moved to `lodestar-platform/infra` the same day, and its bootstrap owner swap is applied. Next: the template's move and its `envs/apps` swap, then L6.3 |
+| 6 | CI logins that survive a rename or a transfer | L6.1 to L6.4 | L6.1 and L6.2 merged (PR #19) and applied (2026-12-05). The same day this repository moved to `lodestar-platform/infra` and the template to `lodestar-platform/fullstack_template`, and both owner swaps are applied (`bootstrap/`, then `envs/apps`). Next: L6.3 |
 
 ### Task L0.1: Scaffold
 **Files:** `README.md` (purpose, layout, the apply workflow, links to the guides), `LICENSE` (Apache-2.0), `.gitignore`, `.pre-commit-config.yaml` (tofu fmt and validate, tflint, checkov, gitleaks), `tools/pins.tsv` and `scripts/tools.sh` (checksum-verified install into `.tools/bin` of tofu, tflint and checkov through `uv tool`), and a `Makefile` (`tools fmt validate lint test check`).
@@ -1043,7 +1043,7 @@ when every repository whose identity lives here has moved.
   - `envs/apps`: 5 added, 3 changed, 0 destroyed, then `No changes`.
   - Google accepted the new conditions (`+` and `startsWith`).
   - `envs/prod` and `bootstrap/prod` are not built.
-- [ ] Per repository: the checks before the transfer, the rename test (only the by-ID members can match), the transfer,
+- [x] Per repository: the checks before the transfer, the rename test (only the by-ID members can match), the transfer,
   the checks after it, then that repository's owner-ID swap. *Executed for this repository (2026-12-05), from the
   agent's terminal, on the owner's confirmation of each listed command:*
   - **Checks before the transfer:**
@@ -1066,7 +1066,25 @@ when every repository whose identity lives here has moved.
   - **Swap (step 8a):** `bootstrap/` 0 added, 2 changed, 0 destroyed. The two owner IDs traded places in both
     conditions and nothing else changed. `No changes` afterwards, and drift was green.
 
-  The template follows after its release App moves; its `envs/apps` swap (step 8b) comes after its own checks.
+  *Executed for the template (2026-12-05), by the owner from a checklist the agent wrote, with the agent checking each
+  result:*
+  - **Checks before the transfer:** no custom OIDC subject template; no open pull requests; the organization's
+    allow-list already covered every action the template uses; only the README's two badges named the old owner, and
+    the deploy and pipelines repositories named it nowhere.
+  - **No rename test:** nothing in the template logs in to Google yet (deploys and drift are off), so a rename had no
+    by-ID member to exercise (runbook step 6a). Its members get their first test when deploys or drift are turned on.
+  - **Transfer** to `lodestar-platform/fullstack_template`: the variables, the `release` environment's secret, the five
+    environments and both rulesets came along; it is still public and still a template.
+  - **Release App:** moved to the organization and installed on the template only; its App ID is unchanged. The
+    transfer had emptied the `release-tags` ruleset's bypass list; the App was put back (`Integration`, `always`).
+  - **Renovate:** installed on the organization (Mend: Renovate Only, Interactive). It opened its first pull requests
+    within minutes.
+  - **Docs site:** rebuilt at `https://lodestar-platform.github.io/fullstack_template/`; the Website field points there.
+  - **Swap (step 8b):** the `envs/apps` tfvars and the two owner-ID secrets swapped; the dispatched apply (run
+    47577300559), approved by the owner: `Apply: 0 added, 3 changed, 0 destroyed.`, `Verify: No changes.` No private
+    value appeared in its log.
+  - **Open:** the README badge pull request (template PR #38), whose merge runs `release-please.yml`, the release App's
+    first run in the organization.
 - [ ] L6.3 merged and applied, once every repository has moved.
 
 ### Phase 6 close

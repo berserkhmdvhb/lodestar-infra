@@ -321,9 +321,60 @@ git remote -v | head -n 1
 
 Expect: the new address.
 
-Set `LODESTAR_REPO` in `~/gke-setup.env` to `lodestar-platform/infra`. The template (and any service repository) follows
-later, once its release App moves; see the platform design for its order. Until it has moved, its identities (`envs/apps`
-and its `envs/prod` entry) keep their owner IDs: step 8b.
+Set `LODESTAR_REPO` in `~/gke-setup.env` to `lodestar-platform/infra`. A service repository (the template first) follows
+after infra, with the extra steps of 6a. Until it has moved, its identities (`envs/apps` and its `envs/prod` entry) keep
+their owner IDs: step 8b.
+
+### 6a. A service repository: what else its transfer touches
+
+Learned in the template's move (2026-12-05). The same applies to any service repository with a release App, Renovate or
+a Pages site. `SERVICE_REPO` is its new `lodestar-platform/<name>`.
+
+- **The rename test of step 5** proves the service's by-ID members only if something in the repository logs in to
+  Google: a deploy (`DEPLOY_ENABLED`) or its drift check (`DRIFT_ENABLED`). With both off, as for the template, a rename
+  has nothing to test, so skip it. The members get their first real test the day deploys or drift are turned on.
+- **Before the transfer,** save the names of its secrets, variables, environments, the `release` environment's secrets
+  and its rulesets, and compare them after the transfer (`gh secret list`, `gh variable list`, `gh secret list --env
+  release`, and `gh api` for `environments` and `rulesets`, each piped through `diff`). Expect no difference.
+- **The release App** belongs to the old account and can be installed only there, so the transfer cuts the repository
+  off from it: merge nothing to `main` until it is back. Right after the transfer, ✏️ in the App's settings, Advanced,
+  Transfer ownership, move it to `lodestar-platform`, then install it on the organization for this repository only. It
+  keeps its App ID, so `RELEASE_APP_ID` stays valid.
+- **The transfer empties the App's entry in the `release-tags` ruleset's bypass list,** because the App is not in the
+  organization yet. Without it the App cannot create the `v*` tags. Once the App is installed, check:
+
+```bash
+unset GH_REPO
+SERVICE_REPO="paste-the-service-repository-as-owner-slash-name-here"
+APP_SLUG="paste-the-release-app-slug-here"
+export APP_ID_NOW="$(gh api "apps/${APP_SLUG}" --jq .id)"
+RS="$(gh api "repos/${SERVICE_REPO}/rulesets" --jq '.[] | select(.name == "release-tags") | .id')"
+gh api "repos/${SERVICE_REPO}/rulesets/${RS}" --jq '[.bypass_actors[] | select(.actor_type == "Integration") | .actor_id | tostring] | index(env.APP_ID_NOW) != null'
+```
+
+Expect: `true`. On `false`, put the App back. This sets the bypass list to the App alone, as the template's repository
+settings script does:
+
+```bash
+gh api -X PUT "repos/${SERVICE_REPO}/rulesets/${RS}" --input - --jq '[.bypass_actors[] | "\(.actor_type)/\(.bypass_mode)"] | join(",")' <<EOF
+{"bypass_actors":[{"actor_id":${APP_ID_NOW},"actor_type":"Integration","bypass_mode":"always"}]}
+EOF
+unset APP_ID_NOW
+```
+
+Expect: `Integration/always`. The check above then prints `true`.
+
+- **Renovate:** ✏️ install the Renovate App on the organization, for selected repositories only. Mend's portal then asks
+  the organization to sign up: choose Renovate Only (free), then Scan and Alert (shown afterwards as Interactive). Scan
+  Only is silent and opens no pull requests. The portal keeps settings per account, so set any of them again for the
+  organization (a GitHub token for the mise manager, for one).
+- **Pages:** the project site's address becomes `https://lodestar-platform.github.io/<name>/`, and the old address is not
+  redirected. Run the docs workflow by hand (`gh workflow run docs-site.yml -R "${SERVICE_REPO}"`), and set the
+  repository's Website field to the new address (`gh repo edit "${SERVICE_REPO}" --homepage <address>`).
+- **Badges:** the README's badges name the repository. Change them in a pull request after the transfer. Its merge runs
+  `release-please.yml` on `main`, the release App's first test in the organization: expect it green.
+- **Runners:** on the Free plan the organization runs at most 20 jobs at a time across all its repositories, so an
+  `apply.yml` run can wait for a runner while a service's CI runs.
 
 ## 7. Checks after the transfer
 
