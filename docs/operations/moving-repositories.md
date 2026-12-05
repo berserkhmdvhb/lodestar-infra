@@ -16,7 +16,9 @@ plan is a stop.
 
 - L5.9 steps 2a to 2c and L4.8's acceptance are applied ([ci-applies.md, section 9](ci-applies.md#9-the-rollout)).
 - The phase that adds these inputs and members is merged to `main`, and only after L5.9 steps 2a to 2c are applied (a
-  merge gate; check it below).
+  merge gate; check it below). If it was merged first, run 2a to 2c from the last commit before the merge
+  (`git switch --detach <that commit>`, then `git switch main` again), where their expected counts hold. Run 2d and
+  everything here from `main`.
 - Until your approved applies of step 2, the merge's own push run of `apply.yml` ends red on the `identity` and
   `privileged-iam` guards for `envs/apps` (and `envs/prod` when built), and `drift.yml` reports changes. Both are
   expected: the code is ahead of the live identities.
