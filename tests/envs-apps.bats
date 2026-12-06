@@ -16,7 +16,7 @@ bad_ids() {
 }
 
 @test "every import id is built from variables or locals, with no literal project, number or account" {
-  [ "$(grep -cE '^[[:space:]]+id[[:space:]]*=' "$IMPORTS")" -eq 18 ]
+  [ "$(grep -cE '^[[:space:]]+id[[:space:]]*=' "$IMPORTS")" -eq 17 ]
   [ -z "$(bad_ids "$IMPORTS")" ]
 }
 

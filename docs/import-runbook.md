@@ -20,8 +20,7 @@ gcloud auth application-default set-quota-project "${PROJECT_ID}"
 printf 'project=%s region=%s zone=%s\n' "${PROJECT_ID}" "${REGION}" "${ZONE}"
 ```
 
-Expect `OpenTofu v1.13.9`. The env file defines `PROJECT_ID`, `PROJECT_NUMBER`, `REGION`, `ZONE`, `GH_*` and
-`SUB_PREFIX`.
+Expect `OpenTofu v1.13.9`. The env file defines `PROJECT_ID`, `PROJECT_NUMBER`, `REGION`, `ZONE`, and `GH_*`.
 
 The budget's id, billing account and name come from your live export (`name` has the form
 `billingAccounts/<account>/budgets/<id>`):
@@ -186,10 +185,8 @@ project_id          = "${PROJECT_ID}"
 project_number      = "${PROJECT_NUMBER}"
 region              = "${REGION}"
 zone                = "${ZONE}"
-github_repository   = "${GH_REPO}"
 github_owner_id     = "${GH_OWNER_ID}"
 github_repo_id      = "${GH_REPO_ID}"
-sub_claim_prefix    = "${SUB_PREFIX}"
 billing_account     = "${BILLING_ACCOUNT}"
 budget_display_name = "${BUDGET_DISPLAY_NAME}"
 budget_id           = "${BUDGET_ID}"
@@ -212,13 +209,14 @@ you are done.
 The last lines must read:
 
 ```text
-Plan: 41 to import, 0 to add, N to change, 0 to destroy.
+Plan: 38 to import, 3 to add, N to change, 0 to destroy.
 ```
 
-- 41 imports: 9 APIs, 4 network, 2 node service account, 11 Workload Identity (pool, provider, 3
-  service accounts, 3 impersonation members, 3 cluster-viewer members), 5 conditional secret
+- 38 imports: 9 APIs, 4 network, 2 node service account, 8 Workload Identity (pool, provider, 3
+  service accounts, 3 cluster-viewer members), 5 conditional secret
   accessors, 7 secrets, 1 budget, 2 cluster and pool.
-- `0 to add` and `0 to destroy`, exactly.
+- `3 to add` and `0 to destroy`, exactly. The 3 adds are the deployers' impersonation members, keyed on the repository ID;
+  any impersonation member made by hand stays in Google Cloud unmanaged, so remove it after the apply (step 4).
 - `N to change` is at most 10 in-place updates: 9 `google_project_service` (`disable_on_destroy`,
   `disable_dependent_services`) and 1 `google_container_cluster` (`resource_labels` and
   `terraform_labels` gaining `"cluster" = "apps"`). `deletion_protection` does not appear (the importer
@@ -277,8 +275,8 @@ Only if step 2 passed every check above:
 tofu -chdir=envs/apps apply import.tfplan
 ```
 
-Expected: `Apply complete! Resources: 41 imported, 0 added, N changed, 0 destroyed.` This writes state and
-imports only. Nothing is created or deleted in Google Cloud. Then:
+Expected: `Apply complete! Resources: 38 imported, 3 added, N changed, 0 destroyed.` This writes state and
+creates only the 3 members. Nothing else is created or deleted in Google Cloud. Then:
 
 ```bash
 tofu -chdir=envs/apps plan
@@ -325,7 +323,7 @@ for env in dev qa production; do
 done
 ```
 
-Each line must end with `/subject/${SUB_PREFIX}:environment:<env>` for its own `<env>` and show no other member.
+Each line must end with `/attribute.repo_env/${GH_REPO_ID}/<env>` for its own `<env>`. A member made by hand (a `/subject/...` one) is not managed: remove it with `gcloud iam service-accounts remove-iam-policy-binding`.
 
 ## 5. Rollback
 

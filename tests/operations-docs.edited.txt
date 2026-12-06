@@ -1,0 +1,17 @@
+`gcp-github-wif`, from `sub_claim_prefix`): do not repair them by hand. Fix the value, review a plan and apply
+`Plan: 41 to import, 0 to add, N to change, 0 to destroy.` with at most 10 in-place updates. The owner's
+actual run said `41 to import, 0 to add, 1 to change, 0 to destroy`: only the cluster's state-only labels
+The summary also lists what is imported: 9 APIs, 4 network, 2 node service account, 11 Workload Identity, 5
+conditional secret accessors, 7 secrets, 1 budget, 2 cluster and pool: 41 in all. Any other changed
+✏️ Writes state only. Nothing is created or deleted in Google Cloud.
+Expect: `Apply complete! Resources: 41 imported, 0 added, N changed, 0 destroyed.` (N was 1 in the owner's run) and then
+Expect: each line ends with `/subject/<SUB_PREFIX>:environment:<env>` for its own environment and has no other
+member.
+**The IDs and the immutable prefix.**
+Expect: a number, then `repo:<owner>@<number>/lodestar-infra@<number>`. If the second line is empty, build the
+immutable form from the IDs as the CI identity runbook (step 1) shows.
+Expect: no output from the `awk` and `mv` lines; each key once (`grep -c '^ci_' envs/apps/terraform.tfvars` prints 3).
+**The 16 secrets and the 2 variables.**
+Expect: `16`, then `TF_REGION` and `TF_ZONE`.
+| deploy-ops `check` fails: `Permission 'iam.serviceAccounts.getAccessToken' denied` | **cause 1:** the `workloadIdentityUser` member uses the classic subject (`repo:<owner>/<repo>:environment:<env>`), but the repository has immutable subjects | derive `SUB_PREFIX` from the API and rebind (6.2, 6.7); once section 11 is done these bindings are managed by OpenTofu (`gcp-github-wif`, `sub_claim_prefix`), so fix the value and apply a reviewed plan, never by hand |
+| plan: `Attribute redefined` for `ci_github_repository`, `ci_github_repo_id` or `ci_sub_claim_prefix` | the tfvars append of the CI identity runbook was run twice, so each key is in `terraform.tfvars` twice | keep the first occurrence of each key with the `awk` repair of 12.4, then `tofu fmt envs/apps/terraform.tfvars`; the append is now guarded and safe to repeat |

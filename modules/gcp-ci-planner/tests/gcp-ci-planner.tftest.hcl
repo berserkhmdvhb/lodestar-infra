@@ -13,7 +13,6 @@ variables {
   project_number   = "123456789"
   github_owner_id  = "123"
   github_repo_id   = "456"
-  sub_claim_prefix = "repo:example-owner@123/example.repo@456"
   state_bucket     = "your-state-bucket"
   state_kms_key_id = "projects/your-project-id/locations/europe-west1/keyRings/r/cryptoKeys/k"
   billing_account  = "000000-000000-000000"
@@ -61,7 +60,7 @@ run "pool_provider_and_outputs" {
   }
 }
 
-run "service_account_and_exactly_two_subjects" {
+run "service_account_and_exactly_one_member" {
   command = plan
 
   assert {
@@ -70,14 +69,10 @@ run "service_account_and_exactly_two_subjects" {
   }
   assert {
     condition = (
-      length(google_service_account_iam_member.wif) == 2
-      && alltrue([for m in google_service_account_iam_member.wif : m.role == "roles/iam.workloadIdentityUser"])
-      && toset([for m in google_service_account_iam_member.wif : m.member]) == toset([
-        "principal://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github-infra/subject/repo:example-owner@123/example.repo@456:pull_request",
-        "principal://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github-infra/subject/repo:example-owner@123/example.repo@456:ref:refs/heads/main",
-      ])
+      google_service_account_iam_member.wif_by_id.role == "roles/iam.workloadIdentityUser"
+      && google_service_account_iam_member.wif_by_id.member == "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github-infra/attribute.planner_repo/456"
     )
-    error_message = "exactly the pull_request and main subjects"
+    error_message = "exactly the repository-ID member, no subject member"
   }
 }
 
@@ -138,23 +133,13 @@ run "no_forbidden_roles_anywhere" {
   assert {
     condition = alltrue([for r in concat(
       [for m in google_project_iam_member.planner : m.role],
-      [for m in google_service_account_iam_member.wif : m.role],
+      [google_service_account_iam_member.wif_by_id.role],
       [google_storage_bucket_iam_member.state.role, google_kms_crypto_key_iam_member.state.role, google_billing_account_iam_member.viewer.role],
       ) : !contains(["roles/editor", "roles/owner", "roles/storage.admin", "roles/storage.objectAdmin", "roles/storage.objectUser", "roles/iam.serviceAccountTokenCreator", "roles/iam.serviceAccountUser", "roles/billing.admin", "roles/billing.user", "roles/cloudkms.admin", "roles/resourcemanager.projectIamAdmin"], r)
       && !endswith(lower(r), "admin") && !strcontains(lower(r), "writer")
     ])
     error_message = "no write, admin, owner or editor role"
   }
-}
-
-run "sub_claim_prefix_rejects_environment_suffix" {
-  command = plan
-
-  variables {
-    sub_claim_prefix = "repo:example-owner@123/example.repo@456:environment:dev"
-  }
-
-  expect_failures = [var.sub_claim_prefix]
 }
 
 run "admits_apply_false_is_the_default_condition" {
@@ -191,26 +176,12 @@ run "admits_apply_true_is_two_exact_clauses_and_pins_the_subject" {
   }
 }
 
-run "sub_claim_prefix_rejects_quote" {
+run "owner_term_is_the_owner_id_only" {
   command = plan
-
-  variables {
-    sub_claim_prefix = "repo:example-owner@123/exa'mple@456"
-  }
-
-  expect_failures = [var.sub_claim_prefix]
-}
-
-run "owner_term_has_two_ids_during_a_transfer" {
-  command = plan
-
-  variables {
-    github_transfer_owner_id = "789"
-  }
 
   assert {
-    condition     = startswith(google_iam_workload_identity_pool_provider.ci.attribute_condition, "assertion.repository_owner_id in ['123', '789'] && assertion.repository_id=='456' && ")
-    error_message = "the owner term lists both owner IDs"
+    condition     = startswith(google_iam_workload_identity_pool_provider.ci.attribute_condition, "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && ") && !strcontains(google_iam_workload_identity_pool_provider.ci.attribute_condition, "repository_owner_id in")
+    error_message = "the owner term names one owner ID"
   }
 }
 
@@ -238,20 +209,6 @@ run "planner_repo_attribute_and_one_member_by_id" {
     condition     = google_service_account_iam_member.wif_by_id.member == "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github-infra/attribute.planner_repo/456" && google_service_account_iam_member.wif_by_id.role == "roles/iam.workloadIdentityUser"
     error_message = "exactly one principalSet member on the repository ID"
   }
-  assert {
-    condition     = length(google_service_account_iam_member.wif) == 2
-    error_message = "the subject members stay"
-  }
-}
-
-run "transfer_owner_id_must_be_digits" {
-  command = plan
-
-  variables {
-    github_transfer_owner_id = "abc"
-  }
-
-  expect_failures = [var.github_transfer_owner_id]
 }
 
 run "both_modes_carry_the_subject_and_workflow_home_terms" {

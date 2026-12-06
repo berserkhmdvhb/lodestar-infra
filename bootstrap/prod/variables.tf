@@ -96,42 +96,14 @@ variable "billing_account" {
   description = "Billing account ID (XXXXXX-XXXXXX-XXXXXX); the planner reads it, the applier manages the budget on it."
 }
 
-variable "ci_github_repository" {
-  type        = string
-  description = "This infrastructure repository as owner/repo (the CI identities are limited to it)."
-}
-
 variable "ci_github_owner_id" {
   type        = string
   description = "Numeric GitHub owner ID of this infrastructure repository (digits only)."
 }
 
-variable "ci_github_transfer_owner_id" {
-  type        = string
-  description = "Second numeric GitHub owner ID admitted while this repository moves to another owner (digits only). Empty means only ci_github_owner_id."
-  default     = ""
-
-  validation {
-    condition     = can(regex("^[0-9]*$", var.ci_github_transfer_owner_id))
-    error_message = "ci_github_transfer_owner_id must be empty or digits only."
-  }
-}
-
 variable "ci_github_repo_id" {
   type        = string
   description = "Numeric ID of this infrastructure repository (digits only)."
-}
-
-variable "ci_sub_claim_prefix" {
-  type        = string
-  description = "This repository's immutable OIDC subject prefix: repo:<owner>@<owner_id>/<repo>@<repo_id>."
-
-  validation {
-    condition = anytrue([for o in compact([var.ci_github_owner_id, var.ci_github_transfer_owner_id]) :
-      var.ci_sub_claim_prefix == try("repo:${split("/", var.ci_github_repository)[0]}@${o}/${split("/", var.ci_github_repository)[1]}@${var.ci_github_repo_id}", "")
-    ])
-    error_message = "ci_sub_claim_prefix must be repo:<owner>@<owner_id>/<repo>@<repo_id>, built from ci_github_repository, the repository ID and ci_github_owner_id or ci_github_transfer_owner_id."
-  }
 }
 
 variable "enable_applier" {

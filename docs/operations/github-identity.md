@@ -47,6 +47,11 @@ first.
 
 A rename or a transfer changes the subject, so a member written on it stops matching. The by-ID members (keyed on the repository ID, which a rename and a transfer keep) survive both: see [moving-repositories.md](moving-repositories.md).
 
+The owner-transfer transition was removed after the December 2026 move: OpenTofu manages only the by-ID members now, and the
+conditions name the owner ID alone. The subject members below are the hand-built ones of the first setup; they are not
+managed, so once section 11 has created the by-ID members, remove them. A future transfer to a new owner needs the
+transition back temporarily; [moving-repositories.md](moving-repositories.md) says how to restore it.
+
 GitHub repositories created after 2026-07-15 use **immutable subjects** by default, and so do repositories
 **renamed or transferred** after that date ([GitHub changelog, 2026-04-23](https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens)). The prefix contains the names, so a rename changes it: read it again and rebind. The token's `sub` claim is
 then `repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:<env>`, not `repo:<owner>/<repo>:environment:<env>`.
@@ -253,7 +258,7 @@ gcloud iam service-accounts remove-iam-policy-binding "${sa}" \
 The first command removes the first mangled form and the second removes the second; run only the one the
 listing showed. Set `env` to `dev`, `qa` or `production` first, or put the block in the
 `for env in dev qa production` loop. After section 11 these bindings are managed by OpenTofu (module
-`gcp-github-wif`, from `sub_claim_prefix`): do not repair them by hand. Fix the value, review a plan and apply
+`gcp-github-wif`, keyed on the repository ID): do not repair them by hand. Fix the value, review a plan and apply
 it. A hand fix would show as drift.
 
 Then rerun the failed workflow runs (the run IDs are on the run pages):
@@ -272,14 +277,14 @@ Expect: green after the propagation wait (6.6).
 
 The template's weekly live-drift check (`drift.yml`, template GKE guide 12.6) runs each environment in a GitHub
 environment `drift-<env>` as a read-only drift reader. `envs/apps` creates that identity for `dev` and `qa`: a
-provider that admits only `drift.yml` on `main` in `drift-<env>`, a service account `gh-drift-<env>` bound to that
-subject, and the cluster-connect role the deployer holds (never a write role). Production's drift identity is
+provider that admits only `drift.yml` on `main` in `drift-<env>`, a service account `gh-drift-<env>` bound to the
+repository ID and that environment, and the cluster-connect role the deployer holds (never a write role). Production's drift identity is
 per service in `envs/prod` (production runbook, step 9).
 
-**The env file's variables.** The blocks below read `PROJECT_ID`, `PROJECT_NUMBER`, `SUB_PREFIX` and `GH_REPO` from
+**The env file's variables.** The blocks below read `PROJECT_ID`, `PROJECT_NUMBER` and `GH_REPO` from
 `~/gke-setup.env`; [the env file table](README.md#the-env-file-and-the-private-folder) lists each one and the section
-that sets it. Check them with `printf '%s\n' "${PROJECT_ID}" "${PROJECT_NUMBER}" "${SUB_PREFIX}" "${GH_REPO}"` after
-`source ~/gke-setup.env`: four non-empty lines.
+that sets it. Check them with `printf '%s\n' "${PROJECT_ID}" "${PROJECT_NUMBER}" "${GH_REPO}"` after
+`source ~/gke-setup.env`: three non-empty lines.
 
 **Applying it.** The imports below stay by hand. Once CI applies are live
 ([CI applies, rollout step 4](ci-applies.md#step-4-the-first-real-run)), the plan and apply of these identities are a
@@ -307,7 +312,6 @@ resource, before the plan. A provider listed as `DELETED` is brought back first:
 gcloud iam workload-identity-pools providers undelete "github-oidc-drift-<env>" --location=global --workload-identity-pool=github --project "${PROJECT_ID}"
 tofu -chdir=envs/apps import 'module.github_wif.google_iam_workload_identity_pool_provider.drift["<env>"]' "projects/${PROJECT_ID}/locations/global/workloadIdentityPools/github/providers/github-oidc-drift-<env>"
 tofu -chdir=envs/apps import 'module.github_wif.google_service_account.drift["<env>"]' "projects/${PROJECT_ID}/serviceAccounts/gh-drift-<env>@${PROJECT_ID}.iam.gserviceaccount.com"
-tofu -chdir=envs/apps import 'module.github_wif.google_service_account_iam_member.drift["<env>"]' "projects/${PROJECT_ID}/serviceAccounts/gh-drift-<env>@${PROJECT_ID}.iam.gserviceaccount.com roles/iam.workloadIdentityUser principal://iam.googleapis.com/projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/github/subject/${SUB_PREFIX}:environment:drift-<env>"
 tofu -chdir=envs/apps import 'module.github_wif.google_project_iam_member.drift["<env>"]' "${PROJECT_ID} roles/container.clusterViewer serviceAccount:gh-drift-<env>@${PROJECT_ID}.iam.gserviceaccount.com"
 ```
 
@@ -329,7 +333,7 @@ tofu -chdir=envs/apps show -no-color drift.tfplan | grep -E '# .* will be|^Plan:
 Expect: `Plan: 8 to add, 0 to change, 0 to destroy.` and 8 lines `will be created`: for each of `dev` and `qa`,
 `module.github_wif.google_iam_workload_identity_pool_provider.drift["<env>"]`,
 `module.github_wif.google_service_account.drift["<env>"]`,
-`module.github_wif.google_service_account_iam_member.drift["<env>"]` and
+`module.github_wif.google_service_account_iam_member.drift_wif_by_id["<env>"]` and
 `module.github_wif.google_project_iam_member.drift["<env>"]`. Any change or destroy: stop, do not apply, and delete
 the plan file (`rm -f envs/apps/drift.tfplan`).
 

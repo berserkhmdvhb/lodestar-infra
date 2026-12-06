@@ -58,9 +58,23 @@ headings() { outside "$@" | grep -E '^#{1,6} ' | sed -E 's/^#+ +//; s/^[0-9]+(\.
 # the three comment lines of the 9.1 vars-file block moved to prose before it, and `echo "exit=$?"` became printf.
 # Phase 5 (final review): the 12.4 secrets block reads the planner's outputs from bootstrap/, where it moved, since
 # envs/apps no longer has CI_WIF_PROVIDER or CI_SERVICE_ACCOUNT.
+# Removing the owner-transfer transition dropped the repository-name and subject-prefix inputs from the old runbook's
+# blocks (the secrets, the tfvars lines and the prefix export): the sed lines below delete or rewrite exactly those.
+# The old prose, Expect and table lines it rewrote are listed verbatim in operations-docs.edited.txt.
 # Applied to the old blocks before comparing, so any OTHER block change still fails.
 oldblocks() {
   blocks "$OLD" | sed \
+    -e "s/grep -q '^ci_github_repository ' [^[:cntrl:]]*\f//" \
+    -e "s/grep -q '^ci_sub_claim_prefix ' [^[:cntrl:]]*\f//" \
+    -e 's/set_secret TF_GITHUB_REPOSITORY github_repository\f//' \
+    -e 's/set_secret TF_SUB_CLAIM_PREFIX sub_claim_prefix\f//' \
+    -e 's/set_secret TF_CI_GITHUB_REPOSITORY ci_github_repository\f//' \
+    -e 's/set_secret TF_CI_SUB_CLAIM_PREFIX ci_sub_claim_prefix\f//' \
+    -e 's/github_repository   = "${GH_REPO}"\f//' \
+    -e 's/sub_claim_prefix    = "${SUB_PREFIX}"\f//' \
+    -e "s/export LODESTAR_SUB_PREFIX=[^[:cntrl:]]*\f//" \
+    -e 's/printf '"'"'%s\\n'"'"' "${LODESTAR_REPO_ID}" "${LODESTAR_SUB_PREFIX}"/printf '"'"'%s\\n'"'"' "${LODESTAR_REPO_ID}"/' \
+    -e "s/tofu -chdir=envs\/apps import 'module.github_wif.google_service_account_iam_member.drift[^[:cntrl:]]*\f//" \
     -e 's/# Repository variables\f//' \
     -e 's/# Environment variables (the same provider, a different deployer each)\f//' \
     -e 's/# Script input, never sent as a variable: the production reviewer (you)\f//' \
@@ -112,6 +126,7 @@ oldblocks() {
     [[ "$line" =~ ^[0-9]+\.\ \[.*\]\(#[a-z0-9-]+\)$ ]] && continue
     skip=0
     for a in "${allow[@]}"; do [ "$line" = "$a" ] && skip=1; done
+    grep -qxF -- "$line" "$BATS_TEST_DIRNAME/operations-docs.edited.txt" && skip=1
     [ "$skip" = 1 ] && continue
     echo "dropped or edited: $line"
     bad=1
@@ -120,7 +135,7 @@ oldblocks() {
 }
 
 @test "every Expect line of the old file is in the new set" {
-  outside "$OLD" | grep -E '^Expect' | LC_ALL=C sort > "$BATS_TEST_TMPDIR/old"
+  outside "$OLD" | grep -E '^Expect' | grep -vxFf "$BATS_TEST_DIRNAME/operations-docs.edited.txt" | LC_ALL=C sort > "$BATS_TEST_TMPDIR/old"
   outside "${NEW[@]}" | grep -E '^Expect' | LC_ALL=C sort > "$BATS_TEST_TMPDIR/new"
   [ "$(wc -l < "$BATS_TEST_TMPDIR/old")" -gt 60 ]
   run env LC_ALL=C comm -23 "$BATS_TEST_TMPDIR/old" "$BATS_TEST_TMPDIR/new"
@@ -130,7 +145,7 @@ oldblocks() {
 
 @test "every table row of the old file is in the new set" {
   # One intended edit: the fix column of the bad-port row names the printf line that replaced the echo line.
-  outside "$OLD" | grep -E '^\|' | sed -e 's/put `echo "exit=\$?"` on its own line (5.4)/put `printf '"'"'exit=%s\\n'"'"' "$?"` on its own line (5.4)/' | LC_ALL=C sort > "$BATS_TEST_TMPDIR/old"
+  outside "$OLD" | grep -E '^\|' | sed -e 's/put `echo "exit=\$?"` on its own line (5.4)/put `printf '"'"'exit=%s\\n'"'"' "$?"` on its own line (5.4)/' | grep -vxFf "$BATS_TEST_DIRNAME/operations-docs.edited.txt" | LC_ALL=C sort > "$BATS_TEST_TMPDIR/old"
   outside "${NEW[@]}" | grep -E '^\|' | LC_ALL=C sort > "$BATS_TEST_TMPDIR/new"
   [ "$(wc -l < "$BATS_TEST_TMPDIR/old")" -gt 50 ]
   run env LC_ALL=C comm -23 "$BATS_TEST_TMPDIR/old" "$BATS_TEST_TMPDIR/new"
@@ -233,14 +248,14 @@ links_resolve() {
   r="$(section "$doc" '^## 9\. ')"
   for line in \
     'Plan: 0 to add, 0 to change, 0 to destroy, 0 to replace.' \
-    'Plan: 12 to import, 0 to add, 1 to change, 0 to destroy.' \
-    'Plan: 0 to add, 0 to change, 0 to destroy, 12 to forget.' \
+    'Plan: 10 to import, 0 to add, 1 to change, 0 to destroy.' \
+    'Plan: 0 to add, 0 to change, 0 to destroy, 10 to forget.' \
     'Plan: 16 to add, 1 to change, 0 to destroy.' \
     'Plan: 0 to add, 1 to change, 0 to destroy, 0 to replace.' \
-    'Plan: 41 to add, 0 to change, 0 to destroy.'; do
+    'Plan: 38 to add, 0 to change, 0 to destroy.'; do
     grep -qF -- "$line" <<<"$r" || { echo "missing: $line"; return 1; }
   done
-  grep -qF 'Plan: 41 to add, 0 to change, 0 to destroy.' "$ROOT/docs/production-runbook.md"
+  grep -qF 'Plan: 38 to add, 0 to change, 0 to destroy.' "$ROOT/docs/production-runbook.md"
 }
 
 @test "ci-applies.md: the exit codes, the issue, the superseded rule, force-unlock and the risks are covered" {
@@ -305,7 +320,6 @@ imports() {
   while IFS= read -r fe; do
     case "$fe" in
       *local.planner_import*) n=$((n + 1)) ;;
-      *local.planner_subjects*) n=$((n + $(list_len "$f" planner_subjects))) ;;
       *local.planner_project_roles*) n=$((n + $(list_len "$f" planner_project_roles))) ;;
       *) echo "unknown for_each: $fe" >&2; return 1 ;;
     esac
@@ -328,8 +342,7 @@ para() { awk -v a="$2" -v b="$3" 'index($0, b) == 1 && on {exit} index($0, a) ==
   doc="$NEWDIR/ci-applies.md"
   imp="$(imports "$ROOT/bootstrap/imports.tf")"
   [ "$imp" -gt 0 ]
-  # 2c is applied before L6.1 merges, so the applier's wif_by_id (added in L6.1) is not in its count.
-  adds="$(($(applier_adds "$ROOT/modules/gcp-ci-applier/roles/apps.json") - 1))"
+  adds="$(applier_adds "$ROOT/modules/gcp-ci-applier/roles/apps.json")"
   s2a="$(para "$doc" '**2a.' '**2b.')"
   s2b="$(para "$doc" '**2b.' '**2c.')"
   s2c="$(para "$doc" '**2c.' '**2d.')"

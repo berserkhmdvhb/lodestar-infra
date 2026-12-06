@@ -66,8 +66,7 @@ has() { block "$1" | grep -qF -- "$2" || { echo "module $1 lacks: $2"; return 1;
 @test "deploy identity: one call per service, production only, holding the one custom role bootstrap/prod defines" {
   for s in 'for_each = var.services' 'environments = ["production"]' 'allowed_environment = "production"' 'enable_previews = false' 'enable_drift = true' 'drift_environments = ["production"]' 'drift_account_ids = { production = "gh-drift-${each.key}" }' \
     'pool_id = "gh-${each.key}"' 'deployer_account_ids = { production = each.value.deployer_account_id }' \
-    'github_owner_id = each.value.github_owner_id' 'github_transfer_owner_id = each.value.github_transfer_owner_id' \
-    'github_repo_id = each.value.github_repo_id' 'sub_claim_prefix = each.value.sub_claim_prefix' \
+    'github_owner_id = each.value.github_owner_id' 'github_repo_id = each.value.github_repo_id' \
     'create_custom_connect_role = false' 'deployer_cluster_role = "projects/${var.project_id}/roles/${local.dns_connect_role_id}"'; do has github_wif "$s"; done
   [ "$(grep -c 'create_custom_connect_role' "$P/main.tf")" -eq 1 ]
   run ! grep -nE 'primary|local\.others|local\.connect_role' "$P/main.tf"
@@ -99,8 +98,8 @@ has() { block "$1" | grep -qF -- "$2" || { echo "module $1 lacks: $2"; return 1;
 }
 
 @test "principal members wait for their pool" {
-  sed -n '/resource "google_service_account_iam_member" "wif"/,/^}/p' "$ROOT/modules/gcp-github-wif/main.tf" | grep -qF 'depends_on = [google_iam_workload_identity_pool.github]'
-  sed -n '/resource "google_service_account_iam_member" "wif"/,/^}/p' "$ROOT/modules/gcp-ci-planner/main.tf" | grep -qF 'depends_on = [google_iam_workload_identity_pool.ci]'
+  sed -n '/resource "google_service_account_iam_member" "wif_by_id"/,/^}/p' "$ROOT/modules/gcp-github-wif/main.tf" | grep -qF 'depends_on = [google_iam_workload_identity_pool.github]'
+  sed -n '/resource "google_service_account_iam_member" "wif_by_id"/,/^}/p' "$ROOT/modules/gcp-ci-planner/main.tf" | grep -qF 'depends_on = [google_iam_workload_identity_pool.ci]'
 }
 
 @test "secrets: one call per service, production only" {

@@ -191,18 +191,15 @@ printf '%s\n' "${PROD_PROJECT_NUMBER}"
 Expect: `True`, then a 10 to 12 digit number. Nothing that costs money works before billing is on.
 
 🔍 `bootstrap/prod` also holds production's CI identities (the read-only planner, the applier and the custom role the
-deployers hold), and they are limited to this repository. Read its numeric IDs and its immutable subject prefix:
+deployers hold), and they are limited to this repository. Read its numeric IDs:
 
 ```bash
 LODESTAR_OWNER_ID="$(gh api "users/${LODESTAR_REPO%%/*}" --jq .id)"
 LODESTAR_REPO_ID="$(gh api "repos/${LODESTAR_REPO}" --jq .id)"
-LODESTAR_SUB_PREFIX="$(gh api "repos/${LODESTAR_REPO}/actions/oidc/customization/sub" --jq '.sub_claim_prefix // empty')"
-printf 'owner_id=%s repo_id=%s sub_claim_prefix=%s\n' "${LODESTAR_OWNER_ID}" "${LODESTAR_REPO_ID}" "${LODESTAR_SUB_PREFIX}"
+printf 'owner_id=%s repo_id=%s\n' "${LODESTAR_OWNER_ID}" "${LODESTAR_REPO_ID}"
 ```
 
-Expect: two numbers, then `repo:<owner>@<owner-id>/lodestar-infra@<repo-id>`. An empty prefix: build the immutable
-form from the IDs, and know the risk, as in [CI identity runbook section 1](ci-identity-runbook.md#1-this-repositorys-ids-and-subject-prefix):
-`LODESTAR_SUB_PREFIX="repo:${LODESTAR_REPO%%/*}@${LODESTAR_OWNER_ID}/${LODESTAR_REPO#*/}@${LODESTAR_REPO_ID}"`.
+Expect: two numbers, as in [CI identity runbook section 1](ci-identity-runbook.md#1-this-repositorys-ids).
 
 ✏️ Now that the ID is yours, write the bootstrap's tfvars (whole file, safe to repeat). Both flags are on from the
 start, because production is new: the planner admits `apply.yml` and the applier exists
@@ -214,10 +211,8 @@ project_id           = "${PROD_PROJECT_ID}"
 project_number       = "${PROD_PROJECT_NUMBER}"
 state_bucket_name    = "${PROD_PROJECT_ID}-tofu-state"
 billing_account      = "${BILLING_ACCOUNT}"
-ci_github_repository = "${LODESTAR_REPO}"
 ci_github_owner_id   = "${LODESTAR_OWNER_ID}"
 ci_github_repo_id    = "${LODESTAR_REPO_ID}"
-ci_sub_claim_prefix  = "${LODESTAR_SUB_PREFIX}"
 enable_applier       = true
 planner_admits_apply = true
 EOF
@@ -245,15 +240,15 @@ tofu -chdir=bootstrap/prod init
 tofu -chdir=bootstrap/prod plan -out=bootstrap-prod.tfplan
 ```
 
-Expect: `Plan: 41 to add, 0 to change, 0 to destroy.` The 41, all creates, are computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses:
+Expect: `Plan: 38 to add, 0 to change, 0 to destroy.` The 38, all creates, are computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses:
 
 | Address | Resources |
 | --- | --- |
 | `google_project_service.apis` | 7: Cloud KMS, Cloud Storage, Service Usage, Cloud Resource Manager, IAM, IAM Credentials, STS |
 | `module.state` | 3: the key ring, the key and the bucket |
-| `module.ci_planner` | 13: the pool `github-infra`, its provider, `tofu-planner`, 2 Workload Identity bindings by subject and 1 by repository ID, 3 project roles, the bucket and key grants, the Cloud Billing API and the billing viewer grant |
+| `module.ci_planner` | 11: the pool `github-infra`, its provider, `tofu-planner`, 1 Workload Identity binding by repository ID, 3 project roles, the bucket and key grants, the Cloud Billing API and the billing viewer grant |
 | `module.connect_role` | 1: the custom role every deployer holds (defined here, so CI can grant it but never edit it) |
-| `module.applier[0]` | 17: the pool `github-infra-apply`, its provider, `tofu-applier`, 2 Workload Identity bindings (by subject and by repository ID), 3 project roles, 6 conditioned IAM-admin roles, the bucket and key grants and 1 billing role |
+| `module.applier[0]` | 16: the pool `github-infra-apply`, its provider, `tofu-applier`, 1 Workload Identity binding (by repository ID), 3 project roles, 6 conditioned IAM-admin roles, the bucket and key grants and 1 billing role |
 
 A different number: stop and paste the plan. A count per address:
 `tofu -chdir=bootstrap/prod show -no-color bootstrap-prod.tfplan | awk '/ will be created$/ {split($2, a, "."); print a[1] "." a[2]}' | sort | uniq -c`.
@@ -265,7 +260,7 @@ tofu -chdir=bootstrap/prod apply bootstrap-prod.tfplan
 rm -f bootstrap/prod/bootstrap-prod.tfplan
 ```
 
-Expect: `Apply complete! Resources: 41 added, 0 changed, 0 destroyed.` If it fails with `SERVICE_DISABLED` right after an
+Expect: `Apply complete! Resources: 38 added, 0 changed, 0 destroyed.` If it fails with `SERVICE_DISABLED` right after an
 API was enabled (often `cloudbilling.googleapis.com` on a billing grant): wait 2 to 3 minutes, then plan again into a
 new file (the old file is stale: delete it) and apply that. The state is a plain local `terraform.tfstate` until step 2.2.
 
@@ -343,17 +338,15 @@ Expect: `Quota project "<project>" was added to ADC`. This changes your credenti
 `apps` terminal, set it back with the `apps` project (ops 2.5), though the providers of both roots also set
 `billing_project` themselves.
 
-🔍 For each service repository, and once for this repository, read the numeric IDs and the immutable subject prefix
-(an owner or repository name can be renamed; its ID cannot). Set `REPO`, run the block, copy the three values into the
-tfvars; repeat per repository.
+🔍 For each service repository, and once for this repository, read the numeric IDs (an owner or repository name can be
+renamed; its ID cannot). Set `REPO`, run the block, copy the two values into the tfvars; repeat per repository.
 
 ```bash
 REPO="example-owner/example-repo"
-printf 'owner_id=%s\nrepo_id=%s\nsub_claim_prefix=%s\n' "$(gh api "users/${REPO%%/*}" --jq .id)" "$(gh api "repos/${REPO}" --jq .id)" "$(gh api "repos/${REPO}/actions/oidc/customization/sub" --jq '.sub_claim_prefix // empty')"
+printf 'owner_id=%s\nrepo_id=%s\n' "$(gh api "users/${REPO%%/*}" --jq .id)" "$(gh api "repos/${REPO}" --jq .id)"
 ```
 
-Expect: two numbers, then `repo:<owner>@<owner-id>/<repo>@<repo-id>`. An empty prefix: build the immutable form
-from the IDs, and know the risk, as in [CI identity runbook section 1](ci-identity-runbook.md#1-this-repositorys-ids-and-subject-prefix).
+Expect: two numbers.
 This repository's own values went into `bootstrap/prod/terraform.tfvars` in step 1: `envs/prod` has no `ci_*`
 variable.
 
@@ -367,7 +360,7 @@ printf 'state_bucket=%s\nstate_kms_key_id=%s\n' "$(tofu -chdir=bootstrap/prod ou
 
 Expect: both values. Rules the variables enforce: service keys are generic and 3 to 20 characters (they build the
 pool IDs `gh-<key>` and appear in resource addresses), `deployer_account_id` is 6 to 30 characters and unique,
-`sub_claim_prefix` must equal the one built from that entry's owner, repository and IDs. CI sets `region` and
+the entry holds the owner and repository IDs, never a name. CI sets `region` and
 `node_locations` itself (`TF_PROD_REGION`, `TF_PROD_NODE_LOCATIONS`, step 4), so they must match the tfvars; leave
 `budget_display_name` and `state_prefix` at their defaults, because CI cannot set them. Edit the file, do not append to it.
 
@@ -398,16 +391,16 @@ The L4.3 report counted 51 resources for 2 services (one with 1 secret key, one 
 | `gke_secrets_key` | 3: key ring, key, the GKE service agent's grant | once per root |
 | `platform_secrets` | 2: the tunnel token container and its grant | once per root |
 | `budget` | 1 | once per root |
-| `github_wif["<key>"]` | 11 each: 6 for the deploy identity and 5 for the drift reader (L4.8, with the bindings by repository ID) | per service |
+| `github_wif["<key>"]` | 9 each: 5 for the deploy identity and 4 for the drift reader (the bindings are by repository ID) | per service |
 | `secrets["<key>"]` | 1 each (the conditional grant) plus 1 per secret key | per service, per key |
 
 The custom role and the CI planner (13 of the report's resources) now live in `bootstrap/prod` (step 2). The fixed
 part is 9 + 4 + 2 + 2 + 3 + 2 + 1 = 23 (computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses). With S services and K secret keys in total:
 
-`N = 23 + 12 * S + K`
+`N = 23 + 10 * S + K`
 
-Check against the report: S = 2, K = 3 gives 23 + 24 + 3 = 50 (51 before the drift readers of L4.8 and the move of
-those 13). For three services with 1, 2 and 1 keys, S = 3 and K = 4, so N = 23 + 36 + 4 = 63. This count is derived from the report's inventory, not read from a run: if the
+Check against the report: S = 2, K = 3 gives 23 + 20 + 3 = 46 (51 before the drift readers of L4.8, the move of
+those 13 and the removal of the subject members). For three services with 1, 2 and 1 keys, S = 3 and K = 4, so N = 23 + 30 + 4 = 57. This count is derived from the report's inventory, not read from a run: if the
 number of your plan differs, compare the per-module counts below before deciding; only a destroy or a replace is a
 hard stop (3.4).
 
@@ -416,7 +409,7 @@ hard stop (3.4).
 ```bash
 S="$(printf 'length(var.services)' | tofu -chdir=envs/prod console)"
 K="$(printf 'length(flatten([for s in values(var.services) : s.secret_keys]))' | tofu -chdir=envs/prod console)"
-printf 'S=%s K=%s N=%s\n' "${S}" "${K}" "$(( 23 + 12 * S + K ))"
+printf 'S=%s K=%s N=%s\n' "${S}" "${K}" "$(( 23 + 10 * S + K ))"
 ```
 
 Expect: your S and K, and N equal to the `Plan: N to add` of 3.2. If they differ:
@@ -491,18 +484,25 @@ Expect: no output.
 ### 3.6 Save the service list
 
 The later steps loop over the services. This writes them to the private folder, tab separated: the key, the service
-name (the namespace prefix), the deployer account ID and the repository. Nothing is printed to a log.
+name (the namespace prefix), the deployer account ID and the repository as `owner/name`. `envs/prod` holds only the
+repository's ID, so the name is read from GitHub by that ID: a renamed or moved repository gives its current name.
+Nothing is printed to a log.
 
 ✏️ (writes two files of identifiers in the private folder)
 
 ```bash
-printf 'jsonencode(var.services)' | tofu -chdir=envs/prod console | jq -r . | jq -r 'to_entries[] | [.key, .value.service_name, .value.deployer_account_id, .value.github_repository] | @tsv' > ~/platform-config/prod-services.tsv
+printf 'jsonencode(var.services)' | tofu -chdir=envs/prod console | jq -r . | jq -r 'to_entries[] | [.key, .value.service_name, .value.deployer_account_id, .value.github_repo_id] | @tsv' | while IFS=$'\t' read -r key svc account repo_id; do printf '%s\t%s\t%s\t%s\n' "${key}" "${svc}" "${account}" "$(gh api "repositories/${repo_id}" --jq .full_name)"; done > ~/platform-config/prod-services.tsv
 printf 'jsonencode(var.services)' | tofu -chdir=envs/prod console | jq -r . | jq -r 'to_entries[] | .key as $k | .value.service_name as $s | .value.secret_keys[] | [$k, $s, .] | @tsv' > ~/platform-config/prod-secrets.tsv
 chmod 600 ~/platform-config/prod-services.tsv ~/platform-config/prod-secrets.tsv
 wc -l ~/platform-config/prod-services.tsv ~/platform-config/prod-secrets.tsv
+awk -F'\t' 'NF != 4 || $4 !~ /^[^\/]+\/[^\/]+$/ {print "bad row " NR}' ~/platform-config/prod-services.tsv
+cut -f1,4 ~/platform-config/prod-services.tsv
 ```
 
-Expect: `wc` shows S lines for the first file and K lines for the second, matching 3.3.
+Expect: `wc` shows S lines for the first file and K lines for the second, matching 3.3, and no `bad row` line (a
+`bad row` means GitHub returned no name for that ID: check `gh auth status` and the ID in the tfvars). The last
+lines pair each service key with its repository: each must name that service's own repository. Any other name is a
+stop: the ID in the tfvars is wrong, and a wrong ID still resolves, to someone else's repository.
 
 ## 4. The CI planner secrets and the first drift run
 

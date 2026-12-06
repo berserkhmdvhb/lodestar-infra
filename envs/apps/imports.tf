@@ -54,7 +54,7 @@ import {
   id = "${local.p} roles/container.defaultNodeServiceAccount serviceAccount:${local.node_sa_email}"
 }
 
-# --- Workload Identity Federation (2 + 3 + 3 + 3) ---
+# --- Workload Identity Federation (2 + 3 + 3) ---
 import {
   to = module.github_wif.google_iam_workload_identity_pool.github
   id = "projects/${local.p}/locations/global/workloadIdentityPools/github"
@@ -69,12 +69,6 @@ import {
   for_each = local.deployer_sa
   to       = module.github_wif.google_service_account.deployer[each.key]
   id       = "projects/${local.p}/serviceAccounts/${each.value}"
-}
-
-import {
-  for_each = local.deployer_sa
-  to       = module.github_wif.google_service_account_iam_member.wif[each.key]
-  id       = "projects/${local.p}/serviceAccounts/${each.value} roles/iam.workloadIdentityUser ${local.pool_principal}/github/subject/${var.sub_claim_prefix}:environment:${each.key}"
 }
 
 import {

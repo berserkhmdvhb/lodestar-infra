@@ -9,11 +9,10 @@ mock_provider "google" {
 }
 
 variables {
-  project_id       = "your-project-id"
-  project_number   = "123456789"
-  github_owner_id  = "123"
-  github_repo_id   = "456"
-  sub_claim_prefix = "repo:example-owner@123/example-repo@456"
+  project_id      = "your-project-id"
+  project_number  = "123456789"
+  github_owner_id = "123"
+  github_repo_id  = "456"
 }
 
 run "condition_is_exact_and_has_both_ids" {
@@ -67,14 +66,14 @@ run "one_service_account_per_environment_with_exact_members" {
     error_message = "account ids and display names"
   }
   assert {
-    condition = alltrue([for e, m in google_service_account_iam_member.wif :
+    condition = alltrue([for e, m in google_service_account_iam_member.wif_by_id :
       m.role == "roles/iam.workloadIdentityUser"
-      && m.member == "principal://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github/subject/repo:example-owner@123/example-repo@456:environment:${e}"
+      && m.member == "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github/attribute.repo_env/456/${e}"
     ])
     error_message = "workloadIdentityUser member per environment"
   }
   assert {
-    condition     = length(google_service_account_iam_member.wif) == 3
+    condition     = length(google_service_account_iam_member.wif_by_id) == 3
     error_message = "one binding per environment"
   }
 }
@@ -152,11 +151,11 @@ run "previews_enabled" {
   }
   assert {
     condition = (
-      google_service_account_iam_member.preview[0].role == "roles/iam.workloadIdentityUser"
-      && google_service_account_iam_member.preview[0].member == "principal://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github/subject/repo:example-owner@123/example-repo@456:environment:preview"
+      google_service_account_iam_member.preview_wif_by_id[0].role == "roles/iam.workloadIdentityUser"
+      && google_service_account_iam_member.preview_wif_by_id[0].member == "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github/attribute.repo_env/456/preview"
       && google_project_iam_member.preview[0].role == "roles/container.clusterViewer"
     )
-    error_message = "preview binding uses the immutable-aware prefix and the cluster role"
+    error_message = "preview binding is on the repository ID, and the account holds the cluster role"
   }
   assert {
     condition     = output.preview_workload_identity_provider == "projects/123456789/locations/global/workloadIdentityPools/github/providers/github-oidc-preview"
@@ -190,11 +189,11 @@ run "drift_enabled" {
     error_message = "drift reader accounts"
   }
   assert {
-    condition = alltrue([for e, m in google_service_account_iam_member.drift :
+    condition = alltrue([for e, m in google_service_account_iam_member.drift_wif_by_id :
       m.role == "roles/iam.workloadIdentityUser"
-      && m.member == "principal://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github/subject/repo:example-owner@123/example-repo@456:environment:drift-${e}"
+      && m.member == "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github/attribute.repo_env/456/drift-${e}"
     ]) && alltrue([for m in google_project_iam_member.drift : m.role == "roles/container.clusterViewer"])
-    error_message = "drift bindings: own subject, connect role only"
+    error_message = "drift bindings: own repository-ID member, connect role only"
   }
   assert {
     condition     = output.drift_workload_identity_providers["dev"] == "projects/123456789/locations/global/workloadIdentityPools/github/providers/github-oidc-drift-dev"
@@ -216,43 +215,13 @@ run "no_forbidden_roles_anywhere" {
       [for m in google_project_iam_member.cluster : m.role],
       [for m in google_project_iam_member.preview : m.role],
       [for m in google_project_iam_member.drift : m.role],
-      [for m in google_service_account_iam_member.wif : m.role],
-      [for m in google_service_account_iam_member.preview : m.role],
-      [for m in google_service_account_iam_member.drift : m.role],
+      [for m in google_service_account_iam_member.wif_by_id : m.role],
+      [for m in google_service_account_iam_member.preview_wif_by_id : m.role],
+      [for m in google_service_account_iam_member.drift_wif_by_id : m.role],
       ) : !contains(["roles/editor", "roles/owner", "roles/artifactregistry.writer", "roles/container.developer", "roles/container.viewer"], r)
     ])
     error_message = "no editor, owner, registry writer, container developer or viewer"
   }
-}
-
-run "sub_claim_prefix_rejects_environment_suffix" {
-  command = plan
-
-  variables {
-    sub_claim_prefix = "repo:x/y:environment:dev"
-  }
-
-  expect_failures = [var.sub_claim_prefix]
-}
-
-run "sub_claim_prefix_rejects_missing_repo_prefix" {
-  command = plan
-
-  variables {
-    sub_claim_prefix = "example-owner/example-repo"
-  }
-
-  expect_failures = [var.sub_claim_prefix]
-}
-
-run "sub_claim_prefix_rejects_trailing_colon" {
-  command = plan
-
-  variables {
-    sub_claim_prefix = "repo:x/y:"
-  }
-
-  expect_failures = [var.sub_claim_prefix]
 }
 
 run "ids_must_be_digits" {
@@ -299,9 +268,9 @@ run "production_provider_admits_only_the_production_environment" {
       keys(google_service_account.deployer) == ["production"]
       && google_service_account.deployer["production"].account_id == "gh-example-repo-prod"
       && google_iam_workload_identity_pool.github.workload_identity_pool_id == "github-example-repo"
-      && google_service_account_iam_member.wif["production"].member == "principal://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github-example-repo/subject/repo:example-owner@123/example-repo@456:environment:production"
+      && google_service_account_iam_member.wif_by_id["production"].member == "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github-example-repo/attribute.repo_env/456/production"
     )
-    error_message = "one production deployer bound to the immutable production subject in its own pool"
+    error_message = "one production deployer bound to the repository ID in its own pool"
   }
 }
 
@@ -312,7 +281,6 @@ run "second_repository_gets_its_own_pool_and_condition" {
 
   variables {
     github_repo_id       = "789"
-    sub_claim_prefix     = "repo:example-owner@123/other-repo@789"
     environments         = ["production"]
     allowed_environment  = "production"
     pool_id              = "github-other-repo"
@@ -324,7 +292,7 @@ run "second_repository_gets_its_own_pool_and_condition" {
     error_message = "the second repository's provider pins its own repository ID"
   }
   assert {
-    condition     = !strcontains(google_iam_workload_identity_pool_provider.github.attribute_condition, "'456'") && !strcontains(google_service_account_iam_member.wif["production"].member, "example-repo")
+    condition     = !strcontains(google_iam_workload_identity_pool_provider.github.attribute_condition, "'456'") && !strcontains(google_service_account_iam_member.wif_by_id["production"].member, "example-repo")
     error_message = "a foreign repository (the first one) is not admitted"
   }
   assert {
@@ -456,8 +424,8 @@ run "production_call_with_drift_on_production_passes_with_exact_identity" {
     error_message = "drift account id and output"
   }
   assert {
-    condition     = google_service_account_iam_member.drift["production"].member == "principal://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/gh-web/subject/repo:example-owner@123/example-repo@456:environment:drift-production"
-    error_message = "the exact drift-production subject"
+    condition     = google_service_account_iam_member.drift_wif_by_id["production"].member == "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/gh-web/attribute.repo_env/456/drift-production"
+    error_message = "the exact drift-production member"
   }
   assert {
     condition     = output.drift_cluster_roles == { production = "projects/your-project-id/roles/gkeDnsConnect" } && output.drift_cluster_roles == output.deployer_cluster_roles
@@ -540,13 +508,12 @@ run "default_deployer_id_too_long_is_refused" {
   expect_failures = [var.deployer_account_ids]
 }
 
-run "owner_term_has_two_ids_during_a_transfer" {
+run "owner_term_is_the_owner_id_only" {
   command = plan
 
   variables {
-    github_transfer_owner_id = "789"
-    enable_previews          = true
-    enable_drift             = true
+    enable_previews = true
+    enable_drift    = true
   }
 
   assert {
@@ -554,8 +521,8 @@ run "owner_term_has_two_ids_during_a_transfer" {
       google_iam_workload_identity_pool_provider.github.attribute_condition,
       google_iam_workload_identity_pool_provider.preview[0].attribute_condition,
       google_iam_workload_identity_pool_provider.drift["dev"].attribute_condition,
-    ] : startswith(c, "assertion.repository_owner_id in ['123', '789'] && assertion.repository_id=='456' && ")])
-    error_message = "every provider's owner term lists both owner IDs"
+    ] : startswith(c, "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && ") && !strcontains(c, "repository_owner_id in")])
+    error_message = "every provider's owner term names one owner ID"
   }
 }
 
@@ -612,12 +579,3 @@ run "repo_env_attribute_and_members_by_id" {
   }
 }
 
-run "transfer_owner_id_must_be_digits" {
-  command = plan
-
-  variables {
-    github_transfer_owner_id = "abc"
-  }
-
-  expect_failures = [var.github_transfer_owner_id]
-}

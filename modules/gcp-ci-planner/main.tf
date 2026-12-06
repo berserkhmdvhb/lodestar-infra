@@ -1,8 +1,7 @@
 locals {
   pool_name = "projects/${var.project_number}/locations/global/workloadIdentityPools/${var.pool_id}"
 
-  owner_term     = var.github_transfer_owner_id == "" ? "assertion.repository_owner_id=='${var.github_owner_id}'" : "assertion.repository_owner_id in ['${var.github_owner_id}', '${var.github_transfer_owner_id}']"
-  base_condition = "${local.owner_term} && assertion.repository_id=='${var.github_repo_id}' && assertion.sub.matches('^repo:[^:]+:(pull_request|ref:refs/heads/main)$') && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/')"
+  base_condition = "assertion.repository_owner_id=='${var.github_owner_id}' && assertion.repository_id=='${var.github_repo_id}' && assertion.sub.matches('^repo:[^:]+:(pull_request|ref:refs/heads/main)$') && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/')"
   plan_clause    = "assertion.event_name in ['pull_request', 'schedule', 'workflow_dispatch'] && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/(plan|drift)\\\\.yml@refs/(heads/main|pull/[0-9]+/merge)$')"
 
   # With admits_apply, two exact disjuncts; the subject term (no environment) is in base_condition, for both modes.
@@ -14,8 +13,6 @@ locals {
     "roles/iam.securityReviewer",
     "roles/serviceusage.serviceUsageConsumer",
   ])
-
-  subjects = toset(["${var.sub_claim_prefix}:pull_request", "${var.sub_claim_prefix}:ref:refs/heads/main"])
 }
 
 resource "google_iam_workload_identity_pool" "ci" {
@@ -51,18 +48,6 @@ resource "google_service_account" "planner" {
   project      = var.project_id
   account_id   = "tofu-planner"
   display_name = "OpenTofu planner (CI, read-only)"
-}
-
-# Pull request jobs and main-branch jobs (the weekly drift run) only; the jobs must not use GitHub environments.
-resource "google_service_account_iam_member" "wif" {
-  for_each = local.subjects
-
-  service_account_id = google_service_account.planner.name
-  role               = "roles/iam.workloadIdentityUser"
-  member             = "principal://iam.googleapis.com/${local.pool_name}/subject/${each.value}"
-
-  # A principal:// member is rejected until its pool exists.
-  depends_on = [google_iam_workload_identity_pool.ci]
 }
 
 # One member: the condition already limits the contexts, and the applier provider does not map planner_repo.

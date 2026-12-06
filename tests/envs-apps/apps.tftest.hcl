@@ -8,7 +8,6 @@ variables {
   project_number      = "123456789012"
   github_owner_id     = "111111111"
   github_repo_id      = "222222222"
-  sub_claim_prefix    = "repo:example-owner/example-repo"
   billing_account     = "000000-000000-000000"
   budget_display_name = "Monthly budget"
   budget_id           = "00000000-0000-0000-0000-000000000000"
@@ -118,8 +117,8 @@ run "drift_readers_for_dev_and_qa_only" {
     error_message = "drift readers hold the deployer's connect role and nothing else"
   }
   assert {
-    condition     = module.github_wif.drift_wif_members["qa"] == "principal://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/github/subject/repo:example-owner/example-repo:environment:drift-qa"
-    error_message = "the exact drift-qa subject"
+    condition     = module.github_wif.drift_wif_members["qa"] == "principalSet://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/github/attribute.repo_env/222222222/drift-qa"
+    error_message = "the exact drift-qa member"
   }
   assert {
     condition     = module.github_wif.drift_condition["dev"] == "assertion.repository_owner_id=='111111111' && assertion.repository_id=='222222222' && assertion.environment=='drift-dev' && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/drift\\\\.yml@refs/heads/main$')"

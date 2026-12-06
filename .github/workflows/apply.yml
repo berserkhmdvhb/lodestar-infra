@@ -150,7 +150,6 @@ jobs:
           TF_BUDGET_DISPLAY_NAME: ${{ secrets.TF_BUDGET_DISPLAY_NAME }}
           TF_GITHUB_OWNER_ID: ${{ secrets.TF_GITHUB_OWNER_ID }}
           TF_GITHUB_REPO_ID: ${{ secrets.TF_GITHUB_REPO_ID }}
-          TF_SUB_CLAIM_PREFIX: ${{ secrets.TF_SUB_CLAIM_PREFIX }}
           TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
           TF_STATE_KMS_KEY_ID: ${{ secrets.TF_STATE_KMS_KEY_ID }}
           TF_REGION: ${{ vars.TF_REGION }}
@@ -158,7 +157,7 @@ jobs:
         run: |
           missing=0
           for name in GCP_CI_WIF_PROVIDER GCP_CI_SA TF_PROJECT_ID TF_PROJECT_NUMBER TF_BILLING_ACCOUNT TF_BUDGET_ID \
-            TF_BUDGET_DISPLAY_NAME TF_GITHUB_OWNER_ID TF_GITHUB_REPO_ID TF_SUB_CLAIM_PREFIX \
+            TF_BUDGET_DISPLAY_NAME TF_GITHUB_OWNER_ID TF_GITHUB_REPO_ID \
             TF_STATE_BUCKET TF_STATE_KMS_KEY_ID \
             TF_REGION TF_ZONE; do
             if [[ -z "${!name}" ]]; then missing=1; fi
@@ -206,9 +205,11 @@ jobs:
           TF_VAR_budget_id: ${{ secrets.TF_BUDGET_ID }}
           TF_VAR_budget_display_name: ${{ secrets.TF_BUDGET_DISPLAY_NAME }}
           TF_VAR_github_owner_id: ${{ secrets.TF_GITHUB_OWNER_ID }}
-          TF_VAR_github_transfer_owner_id: ${{ secrets.TF_GITHUB_TRANSFER_OWNER_ID }}
+          # Masking only (REDACT_TRANSFER_OWNER_ID, REDACT_GITHUB_REPOSITORY, REDACT_SUB_CLAIM_PREFIX): remove after the owner's L6.3 apply.
+          REDACT_TRANSFER_OWNER_ID: ${{ secrets.TF_GITHUB_TRANSFER_OWNER_ID }}
+          REDACT_GITHUB_REPOSITORY: ${{ secrets.TF_GITHUB_REPOSITORY }}
           TF_VAR_github_repo_id: ${{ secrets.TF_GITHUB_REPO_ID }}
-          TF_VAR_sub_claim_prefix: ${{ secrets.TF_SUB_CLAIM_PREFIX }}
+          REDACT_SUB_CLAIM_PREFIX: ${{ secrets.TF_SUB_CLAIM_PREFIX }}
           TF_VAR_state_bucket: ${{ secrets.TF_STATE_BUCKET }}
           TF_VAR_state_kms_key_id: ${{ secrets.TF_STATE_KMS_KEY_ID }}
           TF_VAR_region: ${{ vars.TF_REGION }}
@@ -236,9 +237,11 @@ jobs:
           TF_VAR_budget_id: ${{ secrets.TF_BUDGET_ID }}
           TF_VAR_budget_display_name: ${{ secrets.TF_BUDGET_DISPLAY_NAME }}
           TF_VAR_github_owner_id: ${{ secrets.TF_GITHUB_OWNER_ID }}
-          TF_VAR_github_transfer_owner_id: ${{ secrets.TF_GITHUB_TRANSFER_OWNER_ID }}
+          # Masking only (REDACT_TRANSFER_OWNER_ID, REDACT_GITHUB_REPOSITORY, REDACT_SUB_CLAIM_PREFIX): remove after the owner's L6.3 apply.
+          REDACT_TRANSFER_OWNER_ID: ${{ secrets.TF_GITHUB_TRANSFER_OWNER_ID }}
+          REDACT_GITHUB_REPOSITORY: ${{ secrets.TF_GITHUB_REPOSITORY }}
           TF_VAR_github_repo_id: ${{ secrets.TF_GITHUB_REPO_ID }}
-          TF_VAR_sub_claim_prefix: ${{ secrets.TF_SUB_CLAIM_PREFIX }}
+          REDACT_SUB_CLAIM_PREFIX: ${{ secrets.TF_SUB_CLAIM_PREFIX }}
           TF_VAR_state_bucket: ${{ secrets.TF_STATE_BUCKET }}
           TF_VAR_state_kms_key_id: ${{ secrets.TF_STATE_KMS_KEY_ID }}
           TF_VAR_region: ${{ vars.TF_REGION }}
@@ -598,7 +601,6 @@ jobs:
           TF_BUDGET_DISPLAY_NAME: ${{ secrets.TF_BUDGET_DISPLAY_NAME }}
           TF_GITHUB_OWNER_ID: ${{ secrets.TF_GITHUB_OWNER_ID }}
           TF_GITHUB_REPO_ID: ${{ secrets.TF_GITHUB_REPO_ID }}
-          TF_SUB_CLAIM_PREFIX: ${{ secrets.TF_SUB_CLAIM_PREFIX }}
           TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
           TF_STATE_KMS_KEY_ID: ${{ secrets.TF_STATE_KMS_KEY_ID }}
           TF_REGION: ${{ vars.TF_REGION }}
@@ -606,7 +608,7 @@ jobs:
         run: |
           missing=""
           for name in APPLY_WIF_PROVIDER APPLY_SA TF_PROJECT_ID TF_PROJECT_NUMBER TF_BILLING_ACCOUNT TF_BUDGET_ID \
-            TF_BUDGET_DISPLAY_NAME TF_GITHUB_OWNER_ID TF_GITHUB_REPO_ID TF_SUB_CLAIM_PREFIX \
+            TF_BUDGET_DISPLAY_NAME TF_GITHUB_OWNER_ID TF_GITHUB_REPO_ID \
             TF_STATE_BUCKET TF_STATE_KMS_KEY_ID \
             TF_REGION TF_ZONE; do
             if [[ -z "${!name}" ]]; then missing="${missing} ${name}"; fi
@@ -646,9 +648,11 @@ jobs:
           TF_VAR_budget_id: ${{ secrets.TF_BUDGET_ID }}
           TF_VAR_budget_display_name: ${{ secrets.TF_BUDGET_DISPLAY_NAME }}
           TF_VAR_github_owner_id: ${{ secrets.TF_GITHUB_OWNER_ID }}
-          TF_VAR_github_transfer_owner_id: ${{ secrets.TF_GITHUB_TRANSFER_OWNER_ID }}
+          # Masking only (REDACT_TRANSFER_OWNER_ID, REDACT_GITHUB_REPOSITORY, REDACT_SUB_CLAIM_PREFIX): remove after the owner's L6.3 apply.
+          REDACT_TRANSFER_OWNER_ID: ${{ secrets.TF_GITHUB_TRANSFER_OWNER_ID }}
+          REDACT_GITHUB_REPOSITORY: ${{ secrets.TF_GITHUB_REPOSITORY }}
           TF_VAR_github_repo_id: ${{ secrets.TF_GITHUB_REPO_ID }}
-          TF_VAR_sub_claim_prefix: ${{ secrets.TF_SUB_CLAIM_PREFIX }}
+          REDACT_SUB_CLAIM_PREFIX: ${{ secrets.TF_SUB_CLAIM_PREFIX }}
           TF_VAR_state_bucket: ${{ secrets.TF_STATE_BUCKET }}
           TF_VAR_state_kms_key_id: ${{ secrets.TF_STATE_KMS_KEY_ID }}
           TF_VAR_region: ${{ vars.TF_REGION }}

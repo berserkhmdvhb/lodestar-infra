@@ -25,7 +25,7 @@ output "provider_attribute_condition" {
 
 output "deployer_wif_members" {
   description = "Map of environment to the principal that may impersonate its deployer."
-  value       = { for e, m in google_service_account_iam_member.wif : e => m.member }
+  value       = { for e, m in google_service_account_iam_member.wif_by_id : e => m.member }
 }
 
 output "deployer_cluster_roles" {
@@ -50,5 +50,5 @@ output "drift_cluster_roles" {
 
 output "drift_wif_members" {
   description = "Map of environment to the principal that may impersonate its drift reader."
-  value       = { for e, m in google_service_account_iam_member.drift : e => m.member }
+  value       = { for e, m in google_service_account_iam_member.drift_wif_by_id : e => m.member }
 }

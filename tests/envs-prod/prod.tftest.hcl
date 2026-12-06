@@ -11,19 +11,15 @@ variables {
   services = {
     web = {
       service_name        = "your-service-name"
-      github_repository   = "example-owner/example-repo"
       github_owner_id     = "111111111"
       github_repo_id      = "222222222"
-      sub_claim_prefix    = "repo:example-owner@111111111/example-repo@222222222"
       deployer_account_id = "gh-deployer-web"
       secret_keys         = ["stats-pass"]
     }
     site = {
       service_name        = "your-site-name"
-      github_repository   = "example-owner/example.site"
       github_owner_id     = "111111111"
       github_repo_id      = "444444444"
-      sub_claim_prefix    = "repo:example-owner@111111111/example.site@444444444"
       deployer_account_id = "gh-deployer-site"
       secret_keys         = ["stats-pass", "api-key"]
     }
@@ -122,7 +118,7 @@ run "two_services_two_pools_one_role" {
 }
 
 # Each pool admits only its own repository (owner and repo IDs, workflow files) and the production environment;
-# each deployer is bound to its own immutable production subject.
+# each deployer is bound to its own repository ID and environment.
 run "identity_wiring_per_service" {
   command = plan
 
@@ -135,11 +131,11 @@ run "identity_wiring_per_service" {
     error_message = "site pool condition"
   }
   assert {
-    condition     = module.github_wif["web"].deployer_wif_members == { production = "principal://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/gh-web/subject/repo:example-owner@111111111/example-repo@222222222:environment:production" }
+    condition     = module.github_wif["web"].deployer_wif_members == { production = "principalSet://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/gh-web/attribute.repo_env/222222222/production" }
     error_message = "web deployer member"
   }
   assert {
-    condition     = module.github_wif["site"].deployer_wif_members == { production = "principal://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/gh-site/subject/repo:example-owner@111111111/example.site@444444444:environment:production" }
+    condition     = module.github_wif["site"].deployer_wif_members == { production = "principalSet://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/gh-site/attribute.repo_env/444444444/production" }
     error_message = "site deployer member"
   }
   assert {
@@ -175,11 +171,11 @@ run "drift_identity_per_service" {
     error_message = "site drift condition"
   }
   assert {
-    condition     = module.github_wif["web"].drift_wif_members == { production = "principal://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/gh-web/subject/repo:example-owner@111111111/example-repo@222222222:environment:drift-production" }
+    condition     = module.github_wif["web"].drift_wif_members == { production = "principalSet://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/gh-web/attribute.repo_env/222222222/drift-production" }
     error_message = "web drift member"
   }
   assert {
-    condition     = module.github_wif["site"].drift_wif_members == { production = "principal://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/gh-site/subject/repo:example-owner@111111111/example.site@444444444:environment:drift-production" }
+    condition     = module.github_wif["site"].drift_wif_members == { production = "principalSet://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/gh-site/attribute.repo_env/444444444/drift-production" }
     error_message = "site drift member"
   }
   assert {
@@ -248,8 +244,8 @@ run "duplicate_deployer_rejected" {
   command = plan
   variables {
     services = {
-      a-svc = { service_name = "one-name", github_repository = "o/a", github_owner_id = "1", github_repo_id = "2", sub_claim_prefix = "repo:o@1/a@2", deployer_account_id = "gh-deployer-x", secret_keys = [] }
-      b-svc = { service_name = "two-name", github_repository = "o/b", github_owner_id = "1", github_repo_id = "3", sub_claim_prefix = "repo:o@1/b@3", deployer_account_id = "gh-deployer-x", secret_keys = [] }
+      a-svc = { service_name = "one-name", github_owner_id = "1", github_repo_id = "2", deployer_account_id = "gh-deployer-x", secret_keys = [] }
+      b-svc = { service_name = "two-name", github_owner_id = "1", github_repo_id = "3", deployer_account_id = "gh-deployer-x", secret_keys = [] }
     }
   }
   expect_failures = [var.services]
@@ -259,8 +255,8 @@ run "duplicate_service_name_rejected" {
   command = plan
   variables {
     services = {
-      a-svc = { service_name = "same-name", github_repository = "o/a", github_owner_id = "1", github_repo_id = "2", sub_claim_prefix = "repo:o@1/a@2", deployer_account_id = "gh-deployer-a", secret_keys = [] }
-      b-svc = { service_name = "same-name", github_repository = "o/b", github_owner_id = "1", github_repo_id = "3", sub_claim_prefix = "repo:o@1/b@3", deployer_account_id = "gh-deployer-b", secret_keys = [] }
+      a-svc = { service_name = "same-name", github_owner_id = "1", github_repo_id = "2", deployer_account_id = "gh-deployer-a", secret_keys = [] }
+      b-svc = { service_name = "same-name", github_owner_id = "1", github_repo_id = "3", deployer_account_id = "gh-deployer-b", secret_keys = [] }
     }
   }
   expect_failures = [var.services]
@@ -270,7 +266,7 @@ run "deployer_id_with_the_drift_prefix_rejected" {
   command = plan
   variables {
     services = {
-      a-svc = { service_name = "one-name", github_repository = "o/a", github_owner_id = "1", github_repo_id = "2", sub_claim_prefix = "repo:o@1/a@2", deployer_account_id = "gh-drift-a-svc", secret_keys = [] }
+      a-svc = { service_name = "one-name", github_owner_id = "1", github_repo_id = "2", deployer_account_id = "gh-drift-a-svc", secret_keys = [] }
     }
   }
   expect_failures = [var.services]
@@ -280,55 +276,9 @@ run "short_deployer_id_rejected" {
   command = plan
   variables {
     services = {
-      a-svc = { service_name = "one-name", github_repository = "o/a", github_owner_id = "1", github_repo_id = "2", sub_claim_prefix = "repo:o@1/a@2", deployer_account_id = "ab", secret_keys = [] }
+      a-svc = { service_name = "one-name", github_owner_id = "1", github_repo_id = "2", deployer_account_id = "ab", secret_keys = [] }
     }
   }
   expect_failures = [var.services]
 }
 
-run "mismatched_prefix_rejected" {
-  command = plan
-  variables {
-    services = {
-      a-svc = { service_name = "one-name", github_repository = "o/a", github_owner_id = "1", github_repo_id = "2", sub_claim_prefix = "repo:o@1/a@3", deployer_account_id = "gh-deployer-a", secret_keys = [] }
-    }
-  }
-  expect_failures = [var.services]
-}
-
-run "swapped_owner_ids_keep_the_old_prefix_valid" {
-  command = plan
-  variables {
-    services = {
-      web = {
-        service_name             = "your-service-name"
-        github_repository        = "example-owner/example-repo"
-        github_owner_id          = "999999999"
-        github_transfer_owner_id = "111111111"
-        github_repo_id           = "222222222"
-        sub_claim_prefix         = "repo:example-owner@111111111/example-repo@222222222"
-        deployer_account_id      = "gh-deployer-web"
-        secret_keys              = ["stats-pass"]
-      }
-      site = {
-        service_name        = "your-site-name"
-        github_repository   = "example-owner/example.site"
-        github_owner_id     = "111111111"
-        github_repo_id      = "444444444"
-        sub_claim_prefix    = "repo:example-owner@111111111/example.site@444444444"
-        deployer_account_id = "gh-deployer-site"
-        secret_keys         = ["stats-pass", "api-key"]
-      }
-    }
-  }
-}
-
-run "prefix_matching_neither_owner_rejected" {
-  command = plan
-  variables {
-    services = {
-      a-svc = { service_name = "one-name", github_repository = "o/a", github_owner_id = "9", github_transfer_owner_id = "8", github_repo_id = "2", sub_claim_prefix = "repo:o@1/a@2", deployer_account_id = "gh-deployer-a", secret_keys = [] }
-    }
-  }
-  expect_failures = [var.services]
-}

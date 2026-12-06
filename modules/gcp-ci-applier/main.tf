@@ -2,9 +2,7 @@ locals {
   provider_id = coalesce(var.provider_id, "lodestar-infra-apply-${var.root}")
   pool_name   = google_iam_workload_identity_pool.applier.name
 
-  owner_term = var.github_transfer_owner_id == "" ? "assertion.repository_owner_id=='${var.github_owner_id}'" : "assertion.repository_owner_id in ['${var.github_owner_id}', '${var.github_transfer_owner_id}']"
-
-  attribute_condition = "${local.owner_term} && assertion.repository_id=='${var.github_repo_id}' && assertion.event_name in ['push', 'workflow_dispatch'] && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/apply\\\\.yml@refs/heads/main$')"
+  attribute_condition = "assertion.repository_owner_id=='${var.github_owner_id}' && assertion.repository_id=='${var.github_repo_id}' && assertion.event_name in ['push', 'workflow_dispatch'] && assertion.job_workflow_ref.startsWith(assertion.repository + '/.github/workflows/') && assertion.job_workflow_ref.matches('^[^/]+/[^/]+/\\\\.github/workflows/apply\\\\.yml@refs/heads/main$')"
 
   # Per IAM admin binding, the roles it may hand out, as a CEL list.
   # An empty list becomes ['none']: Google documents hasOnly() only with a list of role names, never an empty one, and
@@ -50,13 +48,7 @@ resource "google_service_account" "applier" {
   display_name = "OpenTofu applier (CI, ${var.root})"
 }
 
-# One subject only: a job that passed the approval gate of the GitHub environment.
-resource "google_service_account_iam_member" "wif" {
-  service_account_id = google_service_account.applier.name
-  role               = "roles/iam.workloadIdentityUser"
-  member             = "principal://iam.googleapis.com/${local.pool_name}/subject/${var.sub_claim_prefix}:environment:infra-apply-${var.root}"
-}
-
+# One member only: a job that passed the approval gate of the GitHub environment.
 resource "google_service_account_iam_member" "wif_by_id" {
   service_account_id = google_service_account.applier.name
   role               = "roles/iam.workloadIdentityUser"
