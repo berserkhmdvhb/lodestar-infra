@@ -74,6 +74,6 @@ variable "provider_display_name" {
 
 variable "admits_apply" {
   type        = bool
-  description = "Also admit apply.yml on refs/heads/main with push or workflow_dispatch, as a second exact clause, Pull request refs are never admitted for apply.yml."
+  description = "Also admit apply.yml on refs/heads/main with push or workflow_dispatch, as a second exact clause. Pull request refs are never admitted for apply.yml."
   default     = false
 }

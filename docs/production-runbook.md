@@ -484,19 +484,25 @@ Expect: no output.
 ### 3.6 Save the service list
 
 The later steps loop over the services. This writes them to the private folder, tab separated: the key, the service
-name (the namespace prefix), the deployer account ID and the repository. `envs/prod` holds no repository name, so the fourth column starts as the
-placeholder `owner/repository`: replace it in each row with that service's `owner/name` with an editor. Nothing is printed to a log.
+name (the namespace prefix), the deployer account ID and the repository as `owner/name`. `envs/prod` holds only the
+repository's ID, so the name is read from GitHub by that ID: a renamed or moved repository gives its current name.
+Nothing is printed to a log.
 
 ✏️ (writes two files of identifiers in the private folder)
 
 ```bash
-printf 'jsonencode(var.services)' | tofu -chdir=envs/prod console | jq -r . | jq -r 'to_entries[] | [.key, .value.service_name, .value.deployer_account_id, "owner/repository"] | @tsv' > ~/platform-config/prod-services.tsv
+printf 'jsonencode(var.services)' | tofu -chdir=envs/prod console | jq -r . | jq -r 'to_entries[] | [.key, .value.service_name, .value.deployer_account_id, .value.github_repo_id] | @tsv' | while IFS=$'\t' read -r key svc account repo_id; do printf '%s\t%s\t%s\t%s\n' "${key}" "${svc}" "${account}" "$(gh api "repositories/${repo_id}" --jq .full_name)"; done > ~/platform-config/prod-services.tsv
 printf 'jsonencode(var.services)' | tofu -chdir=envs/prod console | jq -r . | jq -r 'to_entries[] | .key as $k | .value.service_name as $s | .value.secret_keys[] | [$k, $s, .] | @tsv' > ~/platform-config/prod-secrets.tsv
 chmod 600 ~/platform-config/prod-services.tsv ~/platform-config/prod-secrets.tsv
 wc -l ~/platform-config/prod-services.tsv ~/platform-config/prod-secrets.tsv
+awk -F'\t' 'NF != 4 || $4 !~ /^[^\/]+\/[^\/]+$/ {print "bad row " NR}' ~/platform-config/prod-services.tsv
+cut -f1,4 ~/platform-config/prod-services.tsv
 ```
 
-Expect: `wc` shows S lines for the first file and K lines for the second, matching 3.3.
+Expect: `wc` shows S lines for the first file and K lines for the second, matching 3.3, and no `bad row` line (a
+`bad row` means GitHub returned no name for that ID: check `gh auth status` and the ID in the tfvars). The last
+lines pair each service key with its repository: each must name that service's own repository. Any other name is a
+stop: the ID in the tfvars is wrong, and a wrong ID still resolves, to someone else's repository.
 
 ## 4. The CI planner secrets and the first drift run
 
