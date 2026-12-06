@@ -15,5 +15,5 @@ output "ci_attribute_condition" {
 
 output "ci_wif_members" {
   description = "The principals that may impersonate the planner."
-  value       = sort([for m in google_service_account_iam_member.wif : m.member])
+  value       = [google_service_account_iam_member.wif_by_id.member]
 }

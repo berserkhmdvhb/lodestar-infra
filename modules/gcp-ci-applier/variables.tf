@@ -23,17 +23,6 @@ variable "github_owner_id" {
   }
 }
 
-variable "github_transfer_owner_id" {
-  type        = string
-  description = "Second numeric GitHub owner ID admitted during a transfer to another owner (digits only). Empty means only github_owner_id."
-  default     = ""
-
-  validation {
-    condition     = var.github_transfer_owner_id == "" || can(regex("^[0-9]+$", var.github_transfer_owner_id))
-    error_message = "github_transfer_owner_id must be empty or digits only."
-  }
-}
-
 variable "github_repo_id" {
   type        = string
   description = "Numeric ID of this repository (digits only)."
@@ -41,16 +30,6 @@ variable "github_repo_id" {
   validation {
     condition     = can(regex("^[0-9]+$", var.github_repo_id))
     error_message = "github_repo_id must be digits only."
-  }
-}
-
-variable "sub_claim_prefix" {
-  type        = string
-  description = "This repository's immutable OIDC subject prefix: repo:<owner>@<owner_id>/<repo>@<repo_id>. Never include a suffix."
-
-  validation {
-    condition     = can(regex("^[A-Za-z0-9@:/._-]+$", var.sub_claim_prefix)) && startswith(var.sub_claim_prefix, "repo:") && !endswith(var.sub_claim_prefix, ":") && !strcontains(var.sub_claim_prefix, ":environment")
-    error_message = "sub_claim_prefix must start with \"repo:\", use only letters, digits and @ : / . _ -, not end with \":\" and not contain \":environment\"."
   }
 }
 

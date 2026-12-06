@@ -1,9 +1,17 @@
 # Operations: moving the repositories into the GitHub organization
 
-Part of the [operations runbook](README.md). The CI logins no longer depend on a repository's name or its owner: their
-IAM members are keyed on the repository ID, the workflow pin accepts any owner and name, and the owner term can hold two
-owner IDs for the move. This page is the owner's procedure for the move itself: this repository to the organization
-`lodestar-platform`, renamed `infra`. The reasons are in the plan, phase 6
+Part of the [operations runbook](README.md). The CI logins no longer depend on a repository's name: their IAM members
+are keyed on the repository ID and the workflow pin accepts any owner and name. This page is the owner's procedure for
+a move: it was run for this repository to the organization `lodestar-platform`, renamed `infra`.
+
+**The transition was removed after the December 2026 move.** The temporary second owner ID (`github_transfer_owner_id`
+and its secret `TF_GITHUB_TRANSFER_OWNER_ID`), the subject members, the `sub_claim_prefix` inputs and the
+repository-name inputs no longer exist; the conditions accept the owner ID alone. A future transfer to a new owner needs
+the transition back, temporarily. Restore its inputs, members and workflow lines from the parent of the commit that
+removed them (the commit titled `refactor(identity): remove the owner-transfer transition`: find it with
+`git log --format=%H -n 1 --grep='remove the owner-transfer transition'`, then read `git show <hash>` and apply the
+reverse on a branch, for example with `git revert --no-commit <hash>`), merge that, run the procedure below, and remove
+the transition again afterwards. The steps below describe the procedure with the transition restored. The reasons are in the plan, phase 6
 ([`docs/plans/2026-11-20-lodestar-infra-plan.md`](../plans/2026-11-20-lodestar-infra-plan.md)).
 
 Conventions, as in [ci-applies.md](ci-applies.md): 🔍 read-only, ✏️ changes something, every block is followed by an
@@ -15,7 +23,7 @@ plan is a stop.
 ## 0. Preconditions
 
 - L5.9 steps 2a to 2c and L4.8's acceptance are applied ([ci-applies.md, section 9](ci-applies.md#9-the-rollout)).
-- The phase that adds these inputs and members is merged to `main`, and only after L5.9 steps 2a to 2c are applied (a
+- The change that restores these inputs and members is merged to `main`, and only after L5.9 steps 2a to 2c are applied (a
   merge gate; check it below). If it was merged first, run 2a to 2c from the last commit before the merge
   (`git switch --detach <that commit>`, then `git switch main` again), where their expected counts hold. Run 2d and
   everything here from `main`.
@@ -35,7 +43,7 @@ tofu version | head -n 1
 
 Expect: the pinned OpenTofu version (as in [ci-applies.md](ci-applies.md)).
 
-🔍 The phase is in the checkout:
+🔍 The restored transition is in the checkout:
 
 ```bash
 grep -c 'github_transfer_owner_id' bootstrap/variables.tf envs/apps/variables.tf envs/prod/variables.tf
@@ -82,8 +90,9 @@ gh secret list -R "${LODESTAR_REPO}" | cut -f1 | grep -c '^TF_GITHUB_TRANSFER_OW
 
 Expect: `1`.
 
-The apps secret `TF_GITHUB_REPOSITORY` and its tfvars line `github_repository` are not read any more. Remove the tfvars
-line of `envs/apps` now, or every plan warns about an undeclared variable:
+The apps secret `TF_GITHUB_REPOSITORY` and its tfvars line `github_repository` are not read any more (the transition
+that is restored here does not bring the repository-name input back). Remove the tfvars line of `envs/apps` if it is
+still there, or every plan warns about an undeclared variable:
 
 ✏️ Local file:
 
@@ -420,7 +429,7 @@ done
 grep -c "^ci_github_owner_id = \"${ORG_ID}\"" bootstrap/terraform.tfvars
 ```
 
-Expect: `1`. The `ci_sub_claim_prefix` line keeps the old owner until L6.3; the validation accepts a prefix built from
+Expect: `1`. The `ci_sub_claim_prefix` line keeps the old owner until the transition is removed again; the validation accepts a prefix built from
 either owner ID. Then plan and apply `bootstrap/` (and `bootstrap/prod/` when built) as in step 2a: each shows only
 in-place condition updates (the owner term's two IDs change places), no member change:
 
@@ -448,8 +457,9 @@ then its own checks again: its drift check as in step 3, and the deploy login. O
 
 Any add, destroy or replace is a stop.
 
-L6.3 starts only when every repository whose identity lives here has moved and been swapped. It removes the transition:
-the subject members, the old owner IDs, the `sub_claim_prefix` inputs and `github_transfer_owner_id`.
+The transition is removed only when every repository whose identity lives here has moved and been swapped. Removing it
+destroys the subject members and updates the conditions in place to the owner ID alone; its apply prints the old
+subjects, which is why the workflows keep masking the secrets that held the old values until the owner deletes them.
 
 ## 9. Notes
 
@@ -458,5 +468,6 @@ the subject members, the old owner IDs, the `sub_claim_prefix` inputs and `githu
   assumes GitHub's default or immutable format, `repo:<...>:<context>`. A template changes that format: depending on its
   keys it could refuse every plan, and one with `repo` and `ref` keys gives `repo:o/r:ref:refs/heads/main`, which could
   admit an environment-bound job on main. The check is in steps 5 and 7.
-- `TF_GITHUB_REPOSITORY` is not read by any workflow after this phase, and `TF_SUB_CLAIM_PREFIX` is read only until L6.3.
-  You delete both secrets after L6.3; nothing here deletes a secret.
+- `TF_GITHUB_REPOSITORY` is not read by any workflow, and `TF_SUB_CLAIM_PREFIX` is read only while the transition is
+  restored. After the transition is removed, the owner deletes both secrets and `TF_GITHUB_TRANSFER_OWNER_ID`; nothing
+  here deletes a secret.

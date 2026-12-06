@@ -46,26 +46,26 @@ resources() { grep -cE "^resource \"$2\" \"$3\" \{" "$1"; }
   grep -qF "(${s} * 2 and ${s} * 2" "$DOC" || grep -qF "($((s * 2)) and $((s * 2)) for two)" "$DOC"
 }
 
-@test "every root takes the transfer owner ID, empty or digits, and passes it on" {
-  for r in bootstrap bootstrap/prod; do
-    grep -A8 'variable "ci_github_transfer_owner_id"' "$ROOT/$r/variables.tf" | grep -qF 'default     = ""'
-    grep -A8 'variable "ci_github_transfer_owner_id"' "$ROOT/$r/variables.tf" | grep -qF '^[0-9]*$'
-    [ "$(grep -c 'github_transfer_owner_id *= var.ci_github_transfer_owner_id' "$ROOT/$r/ci.tf")" -eq 2 ]
+@test "the transfer owner ID and the subject inputs no longer exist in any root, module or example" {
+  run ! grep -rnE 'transfer_owner_id|sub_claim_prefix' "$ROOT/bootstrap" "$ROOT/envs" "$ROOT/modules" --include=*.tf --include=*.hcl --include=*.example --include=*.md
+  run ! grep -rnE 'principal://[^"]*/subject/' "$ROOT/modules/gcp-github-wif" "$ROOT/modules/gcp-ci-planner" "$ROOT/modules/gcp-ci-applier" --include=*.tf
+  for m in gcp-github-wif gcp-ci-planner gcp-ci-applier; do
+    run ! grep -qE 'variable "(github_transfer_owner_id|sub_claim_prefix)"' "$ROOT/modules/$m/variables.tf"
   done
-  grep -A8 'variable "github_transfer_owner_id"' "$ROOT/envs/apps/variables.tf" | grep -qF '^[0-9]*$'
-  grep -qE 'github_transfer_owner_id += var.github_transfer_owner_id' "$ROOT/envs/apps/main.tf"
-  grep -qF 'github_transfer_owner_id = optional(string, "")' "$ROOT/envs/prod/variables.tf" || grep -qE 'github_transfer_owner_id += optional\(string, ""\)' "$ROOT/envs/prod/variables.tf"
-  grep -qE 'github_transfer_owner_id += each.value.github_transfer_owner_id' "$ROOT/envs/prod/main.tf"
 }
 
-@test "every workflow step that sets a TF_VAR_*github_owner_id also sets the transfer ID from its secret" {
+@test "no subject member and no owner-ID list remain: every condition names the owner ID alone" {
+  run ! grep -rnE 'repository_owner_id in|google_service_account_iam_member" "(wif|preview|drift)"' "$ROOT/modules" --include=main.tf
+  grep -c "assertion.repository_owner_id=='" "$ROOT/modules/gcp-github-wif/main.tf" "$ROOT/modules/gcp-ci-planner/main.tf" "$ROOT/modules/gcp-ci-applier/main.tf" | grep -vq ':0$'
+}
+
+@test "the workflows pass none of the removed variables; their secrets only mask output" {
+  run ! grep -nE 'TF_VAR_(github_transfer_owner_id|sub_claim_prefix|github_repository)' "$ROOT"/.github/workflows/*.yml
+  out="$(grep -hE 'secrets\.(TF_GITHUB_TRANSFER_OWNER_ID|TF_SUB_CLAIM_PREFIX|TF_GITHUB_REPOSITORY)' "$ROOT"/.github/workflows/*.yml | grep -vE '^ +REDACT_[A-Z_]+: ' || true)"
+  [ -z "$out" ] || { echo "unexpected: $out"; return 1; }
   for w in plan drift apply; do
-    f="$ROOT/.github/workflows/$w.yml"
-    owners="$(grep -c 'TF_VAR_github_owner_id:' "$f")"
-    [ "$owners" -ge 1 ]
-    [ "$(grep -c 'TF_VAR_github_transfer_owner_id: ${{ secrets.TF_GITHUB_TRANSFER_OWNER_ID }}' "$f")" -eq "$owners" ]
-    # each owner line is directly followed by the transfer line
-    [ "$(grep -A1 'TF_VAR_github_owner_id:' "$f" | grep -c 'TF_VAR_github_transfer_owner_id:')" -eq "$owners" ]
+    grep -qE '^ +REDACT_TRANSFER_OWNER_ID: \$\{\{ secrets\.TF_GITHUB_TRANSFER_OWNER_ID \}\}$' "$ROOT/.github/workflows/$w.yml"
+    grep -qE '^ +REDACT_SUB_CLAIM_PREFIX: \$\{\{ secrets\.TF_SUB_CLAIM_PREFIX \}\}$' "$ROOT/.github/workflows/$w.yml"
   done
 }
 
@@ -97,11 +97,13 @@ resources() { grep -cE "^resource \"$2\" \"$3\" \{" "$1"; }
   done
   grep -qF -- '-f root=apps -f mode=apply -f allow_identity_change=true -f allow_privileged_iam=true' "$DOC"
   grep -qF 'dry run is therefore expected to end red' "$DOC"
-  # the bootstrap swap comes before the service swap, and L6.3 only after every repository has moved
+  # the bootstrap swap comes before the service swap, and the transition is removed only after every repository has moved
   a="$(grep -n '^\*\*8a\. ' "$DOC" | cut -d: -f1)"
   b="$(grep -n '^\*\*8b\. ' "$DOC" | cut -d: -f1)"
   [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]
-  grep -qF 'L6.3 starts only when every repository' "$DOC"
+  grep -qF 'The transition is removed only when every repository' "$DOC"
+  grep -qF 'The transition was removed after the December 2026 move' "$DOC"
+  grep -qF 'parent of the commit that' "$DOC"
   ! grep -qF 'gh secret set TF_GITHUB_OWNER_ID' <(sed -n "1,$((b - 1))p" "$DOC")
 }
 

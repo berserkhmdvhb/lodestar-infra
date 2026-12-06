@@ -111,9 +111,7 @@ module "github_wif" {
   project_id                 = var.project_id
   project_number             = var.project_number
   github_owner_id            = each.value.github_owner_id
-  github_transfer_owner_id   = each.value.github_transfer_owner_id
   github_repo_id             = each.value.github_repo_id
-  sub_claim_prefix           = each.value.sub_claim_prefix
   pool_id                    = "gh-${each.key}"
   environments               = ["production"]
   allowed_environment        = "production"

@@ -8,14 +8,12 @@ mock_provider "google" {
 }
 
 variables {
-  project_id           = "my-project-id"
-  project_number       = "123456789012"
-  state_bucket_name    = "my-tofu-state-bucket"
-  billing_account      = "000000-000000-000000"
-  ci_github_repository = "example-owner/example-infra-repo"
-  ci_github_owner_id   = "111111111"
-  ci_github_repo_id    = "333333333"
-  ci_sub_claim_prefix  = "repo:example-owner@111111111/example-infra-repo@333333333"
+  project_id         = "my-project-id"
+  project_number     = "123456789012"
+  state_bucket_name  = "my-tofu-state-bucket"
+  billing_account    = "000000-000000-000000"
+  ci_github_owner_id = "111111111"
+  ci_github_repo_id  = "333333333"
 }
 
 override_resource {
@@ -93,11 +91,8 @@ run "defaults_planner_unchanged_no_applier" {
     error_message = "today's planner condition"
   }
   assert {
-    condition = module.ci_planner.ci_wif_members == sort([
-      "principal://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/github-infra/subject/repo:example-owner@111111111/example-infra-repo@333333333:pull_request",
-      "principal://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/github-infra/subject/repo:example-owner@111111111/example-infra-repo@333333333:ref:refs/heads/main",
-    ])
-    error_message = "the planner's two members"
+    condition     = module.ci_planner.ci_wif_members == ["principalSet://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/github-infra/attribute.planner_repo/333333333"]
+    error_message = "the planner's one repository-ID member, no subject member"
   }
   assert {
     condition     = output.ci_workload_identity_provider == "projects/123456789012/locations/global/workloadIdentityPools/github-infra/providers/lodestar-infra" && output.ci_service_account == "tofu-planner@my-project-id.iam.gserviceaccount.com"
@@ -148,16 +143,6 @@ run "the_connect_role_lives_here" {
   }
 }
 
-run "mismatched_ci_prefix_rejected" {
-  command = plan
-
-  variables {
-    ci_sub_claim_prefix = "repo:example-owner@111111111/example-infra-repo@999"
-  }
-
-  expect_failures = [var.ci_sub_claim_prefix]
-}
-
 run "no_placeholder_survives" {
   command = plan
 
@@ -167,27 +152,16 @@ run "no_placeholder_survives" {
   }
 }
 
-run "swapped_owner_ids_keep_the_old_prefix_valid" {
+run "conditions_use_the_owner_id_only" {
   command = plan
 
   variables {
-    ci_github_owner_id          = "444444444"
-    ci_github_transfer_owner_id = "111111111"
+    ci_github_owner_id = "444444444"
   }
 
   assert {
-    condition     = strcontains(module.ci_planner.ci_attribute_condition, "in ['444444444', '111111111']")
-    error_message = "the organization's ID is the main owner and the old owner is the second"
+    condition     = startswith(module.ci_planner.ci_attribute_condition, "assertion.repository_owner_id=='444444444' && ") && !strcontains(module.ci_planner.ci_attribute_condition, "repository_owner_id in")
+    error_message = "the owner term names the one owner ID"
   }
 }
 
-run "prefix_matching_neither_owner_rejected" {
-  command = plan
-
-  variables {
-    ci_github_owner_id          = "444444444"
-    ci_github_transfer_owner_id = "555555555"
-  }
-
-  expect_failures = [var.ci_sub_claim_prefix]
-}

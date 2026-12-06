@@ -19,7 +19,6 @@ variables {
   project_number   = "123456789"
   github_owner_id  = "123"
   github_repo_id   = "456"
-  sub_claim_prefix = "repo:example-owner@123/example.repo@456"
   root             = "apps"
   project_roles    = ["roles/compute.networkAdmin", "roles/container.admin"]
   iam_admin_roles  = ["roles/resourcemanager.projectIamAdmin"]
@@ -69,10 +68,10 @@ run "exactly_one_wif_member" {
 
   assert {
     condition = (
-      google_service_account_iam_member.wif.role == "roles/iam.workloadIdentityUser"
-      && google_service_account_iam_member.wif.member == "principal://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github-infra-apply/subject/repo:example-owner@123/example.repo@456:environment:infra-apply-apps"
+      google_service_account_iam_member.wif_by_id.role == "roles/iam.workloadIdentityUser"
+      && google_service_account_iam_member.wif_by_id.member == "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/github-infra-apply/attribute.repo_env/456/infra-apply-apps"
     )
-    error_message = "exactly the environment subject"
+    error_message = "exactly the repository-ID member"
   }
 }
 
@@ -84,7 +83,7 @@ run "prod_root_changes_environment_and_provider" {
   }
 
   assert {
-    condition     = endswith(google_service_account_iam_member.wif.member, ":environment:infra-apply-prod") && google_iam_workload_identity_pool_provider.applier.workload_identity_pool_provider_id == "lodestar-infra-apply-prod"
+    condition     = endswith(google_service_account_iam_member.wif_by_id.member, "/456/infra-apply-prod") && google_iam_workload_identity_pool_provider.applier.workload_identity_pool_provider_id == "lodestar-infra-apply-prod"
     error_message = "prod environment and provider id"
   }
 }
@@ -96,7 +95,7 @@ run "no_forbidden_roles_anywhere" {
     condition = alltrue([for r in concat(
       [for m in google_project_iam_member.applier : m.role],
       [for m in google_project_iam_member.applier_iam_admin : m.role],
-      [google_service_account_iam_member.wif.role, google_storage_bucket_iam_member.state.role, google_kms_crypto_key_iam_member.state.role],
+      [google_service_account_iam_member.wif_by_id.role, google_storage_bucket_iam_member.state.role, google_kms_crypto_key_iam_member.state.role],
       [for m in google_billing_account_iam_member.applier : m.role],
     ) : !contains(["roles/owner", "roles/editor"], r)])
     error_message = "no owner or editor role"
@@ -173,16 +172,6 @@ run "root_rejects_other_values" {
   expect_failures = [var.root]
 }
 
-run "sub_claim_prefix_rejects_environment_suffix" {
-  command = plan
-
-  variables {
-    sub_claim_prefix = "repo:example-owner@123/example.repo@456:environment:dev"
-  }
-
-  expect_failures = [var.sub_claim_prefix]
-}
-
 run "pool_is_the_appliers_own_and_the_member_names_it" {
   command = plan
 
@@ -191,7 +180,7 @@ run "pool_is_the_appliers_own_and_the_member_names_it" {
     error_message = "the applier has its own pool, github-infra-apply by default"
   }
   assert {
-    condition     = strcontains(google_service_account_iam_member.wif.member, "/workloadIdentityPools/github-infra-apply/subject/") && !strcontains(google_service_account_iam_member.wif.member, "/workloadIdentityPools/github-infra/")
+    condition     = strcontains(google_service_account_iam_member.wif_by_id.member, "/workloadIdentityPools/github-infra-apply/attribute.repo_env/") && !strcontains(google_service_account_iam_member.wif_by_id.member, "/workloadIdentityPools/github-infra/")
     error_message = "the WIU member names the applier's pool, never github-infra"
   }
 }
@@ -314,16 +303,6 @@ run "pool_id_rejects_bad_value" {
   }
 
   expect_failures = [var.pool_id]
-}
-
-run "sub_claim_prefix_rejects_quote" {
-  command = plan
-
-  variables {
-    sub_claim_prefix = "repo:example-owner@123/exa'mple@456"
-  }
-
-  expect_failures = [var.sub_claim_prefix]
 }
 
 run "grantable_roles_reject_iam_admin_class_roles" {
@@ -638,16 +617,12 @@ run "resource_conditions_reject_a_disallowed_character_in_a_string" {
   expect_failures = [var.resource_conditions]
 }
 
-run "owner_term_has_two_ids_during_a_transfer" {
+run "owner_term_is_the_owner_id_only" {
   command = plan
 
-  variables {
-    github_transfer_owner_id = "789"
-  }
-
   assert {
-    condition     = startswith(google_iam_workload_identity_pool_provider.applier.attribute_condition, "assertion.repository_owner_id in ['123', '789'] && assertion.repository_id=='456' && ")
-    error_message = "the owner term lists both owner IDs"
+    condition     = startswith(google_iam_workload_identity_pool_provider.applier.attribute_condition, "assertion.repository_owner_id=='123' && assertion.repository_id=='456' && ") && !strcontains(google_iam_workload_identity_pool_provider.applier.attribute_condition, "repository_owner_id in")
+    error_message = "the owner term names one owner ID"
   }
 }
 
@@ -673,12 +648,3 @@ run "repo_env_attribute_and_member_by_id" {
   }
 }
 
-run "transfer_owner_id_must_be_digits" {
-  command = plan
-
-  variables {
-    github_transfer_owner_id = "abc"
-  }
-
-  expect_failures = [var.github_transfer_owner_id]
-}

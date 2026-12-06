@@ -13,7 +13,7 @@ CI applies a non-bootstrap root only after your approval in GitHub.
 Conventions, as in the rest of the runbook: 🔍 read-only, ✏️ changes something, every block is followed by an
 `Expect` line, and commands are written for zsh (braced variables, `printf`, no comments in blocks). Run them from
 this repository's root. The `apps` terminal loads `~/gke-setup.env`, which sets `LODESTAR_REPO` (the CI identity
-runbook, [step 1](../ci-identity-runbook.md#1-this-repositorys-ids-and-subject-prefix)); `gh` must not see the
+runbook, [step 1](../ci-identity-runbook.md#1-this-repositorys-ids)); `gh` must not see the
 template's `GH_REPO`, so every block that calls `gh` unsets it or passes `-R`. A production terminal loads
 `~/prod-setup.env` instead (production runbook, step 0.3).
 
@@ -42,7 +42,7 @@ apply-<root>   environment infra-apply-<root>: waits for your approval (prod: th
 
 - **Triggers:** a push to `main` (a squash merge) and `workflow_dispatch` only. Never a pull request: the planner's
   and the applier's Workload Identity conditions admit `apply.yml` only on `main`, and the applier only through its
-  environment's subject.
+  environment (its repository ID and its name).
 - **Which roots plan:** `scripts/ci-changed.sh` decides, with `bootstrap/**` filtered out first. `envs/apps/` plans
   apps; `envs/prod/` plans prod; `modules/` and the CI scripts plan both. A manual run plans the root you name. A
   change under `bootstrap/` or `bootstrap/prod/` plans no env root here (section 8); a pull request's `plan.yml` does
@@ -333,11 +333,11 @@ runbooks stay valid; after it, an env root changes through merge and approval on
 The Phase 5 pull request merges with `APPLY_ENABLED` unset, so `apply.yml` runs only `Apply disabled`.
 
 🔍 Before merging, read the PR's `Plan envs/apps` summary (the `Plan` workflow). Expect:
-`Plan: 0 to add, 0 to change, 0 to destroy, 0 to replace.` and 12 lines `- module.ci_planner.<...>: forget` (the
+`Plan: 0 to add, 0 to change, 0 to destroy, 0 to replace.` and 10 lines `- module.ci_planner.<...>: forget` (the
 `removed` block in `envs/apps/main.tf`; nothing is applied yet). Stop if a count isn't 0 or any other address is
 listed.
 
-After the merge, the weekly drift run may open "Drift detected in envs/apps" for those 12 forgets; step 2b clears it
+After the merge, the weekly drift run may open "Drift detected in envs/apps" for those 10 forgets; step 2b clears it
 (the next drift run closes the issue).
 
 ### Step 2: the apps project, by hand
@@ -360,15 +360,13 @@ copy_var() {
 }
 copy_var project_number project_number
 copy_var billing_account billing_account
-copy_var ci_github_repository ci_github_repository
 copy_var ci_github_owner_id github_owner_id
 copy_var ci_github_repo_id ci_github_repo_id
-copy_var ci_sub_claim_prefix ci_sub_claim_prefix
 tofu fmt bootstrap/terraform.tfvars
-grep -cE '^(project_number|billing_account|ci_github_repository|ci_github_owner_id|ci_github_repo_id|ci_sub_claim_prefix) ' bootstrap/terraform.tfvars
+grep -cE '^(project_number|billing_account|ci_github_owner_id|ci_github_repo_id) ' bootstrap/terraform.tfvars
 ```
 
-Expect: `6`. Fewer: a key is missing in `envs/apps/terraform.tfvars`; add it by hand. `import_ci_planner` must stay
+Expect: `4`. Fewer: a key is missing in `envs/apps/terraform.tfvars`; add it by hand. `import_ci_planner` must stay
 at its default `true` here (`false` would plan creates that conflict with the live planner).
 
 ✏️ (writes a saved plan; nothing changes in the cloud)
@@ -380,7 +378,7 @@ tofu -chdir=bootstrap show -no-color ci-move.tfplan | grep -cE 'will be created|
 tofu -chdir=bootstrap show -no-color ci-move.tfplan | grep -E 'will be updated in-place'
 ```
 
-Expect: `Plan: 12 to import, 0 to add, 1 to change, 0 to destroy.`, then `0`, then exactly one line,
+Expect: `Plan: 10 to import, 0 to add, 1 to change, 0 to destroy.`, then `0`, then exactly one line,
 `# module.ci_planner.google_project_service.cloudbilling will be updated in-place` (it gains
 `disable_on_destroy` and `disable_dependent_services`, which the importer leaves unset: state only, no API call).
 With the pinned google provider (8.12.0) the importer already reads both, so the plan may instead show
@@ -396,16 +394,16 @@ rm -f bootstrap/ci-move.tfplan
 tofu -chdir=bootstrap plan
 ```
 
-Expect: `Apply complete! Resources: 12 imported, 0 added, 1 changed, 0 destroyed.` (`0 changed` when the plan showed
+Expect: `Apply complete! Resources: 10 imported, 0 added, 1 changed, 0 destroyed.` (`0 changed` when the plan showed
 `0 to change`), then `No changes.`
 
 **2b. `envs/apps`, the release.** `envs/apps` forgets the planner without destroying it (the `removed` block). Its
-three `ci_*` tfvars lines are now bootstrap's; remove them first, or every plan warns about undeclared variables.
+`ci_*` tfvars line (`ci_github_repo_id`) is now bootstrap's; remove it first, or every plan warns about undeclared variables.
 
 ✏️ Local files only.
 
 ```bash
-grep -vE '^(ci_github_repository|ci_github_repo_id|ci_sub_claim_prefix) ' envs/apps/terraform.tfvars > envs/apps/terraform.tfvars.new
+grep -vE '^(ci_github_repo_id) ' envs/apps/terraform.tfvars > envs/apps/terraform.tfvars.new
 mv envs/apps/terraform.tfvars.new envs/apps/terraform.tfvars
 grep -c '^ci_' envs/apps/terraform.tfvars
 ```
@@ -421,7 +419,7 @@ tofu -chdir=envs/apps show -no-color ci-release.tfplan | grep -c 'will be remove
 tofu -chdir=envs/apps show -no-color ci-release.tfplan | grep -cE 'will be (created|destroyed|updated in-place)|must be replaced'
 ```
 
-Expect: `Plan: 0 to add, 0 to change, 0 to destroy, 12 to forget.`, then `12`, then `0`. Stop on any destroy, or on
+Expect: `Plan: 0 to add, 0 to change, 0 to destroy, 10 to forget.`, then `10`, then `0`. Stop on any destroy, or on
 any address outside `module.ci_planner`.
 
 ✏️ State only.
@@ -432,7 +430,7 @@ rm -f envs/apps/ci-release.tfplan
 tofu -chdir=envs/apps plan
 ```
 
-Expect: `Apply complete! Resources: 0 added, 0 changed, 0 destroyed, 12 forgotten.`, then `No changes.`
+Expect: `Apply complete! Resources: 0 added, 0 changed, 0 destroyed, 10 forgotten.`, then `No changes.`
 
 Removed secrets: `TF_CI_GITHUB_REPOSITORY`, `TF_CI_GITHUB_REPO_ID`, `TF_CI_SUB_CLAIM_PREFIX`, `TF_PROD_CI_GITHUB_REPOSITORY`, `TF_PROD_CI_GITHUB_OWNER_ID`, `TF_PROD_CI_GITHUB_REPO_ID` and `TF_PROD_CI_SUB_CLAIM_PREFIX` are no longer read by any gate or root. The three `TF_CI_*` still mask the planner's addresses (`REDACT_CI_*` in the apps jobs) while `envs/apps` state holds them; delete them after rollout step 2b, once no state address holds the prefix (`gh secret delete <name> -R "${LODESTAR_REPO}"`).
 
@@ -577,7 +575,7 @@ scan() {
 for key in project_id project_number billing_account budget_id state_bucket state_kms_key_id github_owner_id github_repo_id; do
   scan envs/apps/terraform.tfvars "${key}"
 done
-for key in ci_github_owner_id ci_github_repo_id ci_sub_claim_prefix; do
+for key in ci_github_owner_id ci_github_repo_id; do
   scan bootstrap/terraform.tfvars "${key}"
 done
 rm -f "${LOG}"
@@ -619,11 +617,11 @@ before production gets an applier. Don't start step 5 without it.
 1. **`bootstrap/prod`** (production runbook step 2.1, with `enable_applier` and `planner_admits_apply` already `true`
    in its tfvars): first the region check of step 2c, in the production terminal, with `bootstrap/prod` in place of
    `bootstrap` and `TF_PROD_REGION` in place of `TF_REGION` (expect `region: same`; stop otherwise). Then
-   `Plan: 41 to add, 0 to change, 0 to destroy.`, all creates (computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses). Stop on anything else.
+   `Plan: 38 to add, 0 to change, 0 to destroy.`, all creates (computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses). Stop on anything else.
    Before the apply, lint its applier conditions as in step 2c (`-chdir=bootstrap/prod`, the saved plan's name);
    expect 6 lines, each ending in `: 0`, and stop otherwise.
 2. **`envs/prod`**, the first build, by hand (production runbook step 3): `Plan: N to add, 0 to change, 0 to destroy.`
-   with N from its step 3.3 (N = 23 + 12 * S + K, computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses), then `No changes.` Stop on any destroy or replace.
+   with N from its step 3.3 (N = 23 + 10 * S + K, computed from the config, not yet observed in a real plan; if your plan differs, stop and compare the resource list with `tofu state list`/the plan's resource addresses), then `No changes.` Stop on any destroy or replace.
 3. **The secrets:** the planner's `TF_PROD_*` secrets (production runbook step 4), and the applier's, in the
    production terminal:
 

@@ -24,14 +24,11 @@ variable "node_locations" {
 
 variable "services" {
   type = map(object({
-    service_name             = string
-    github_repository        = string
-    github_owner_id          = string
-    github_transfer_owner_id = optional(string, "")
-    github_repo_id           = string
-    sub_claim_prefix         = string
-    deployer_account_id      = string
-    secret_keys              = list(string)
+    service_name        = string
+    github_owner_id     = string
+    github_repo_id      = string
+    deployer_account_id = string
+    secret_keys         = list(string)
   }))
   description = "One entry per service hosted in production, by a short key. service_name is the namespace prefix (<service_name>-production); deployer_account_id is the deployer service account ID (6 to 30 characters); secret_keys are that service's production secret keys."
 
@@ -58,20 +55,6 @@ variable "services" {
   validation {
     condition     = length(distinct([for s in values(var.services) : s.deployer_account_id])) == length(var.services)
     error_message = "deployer_account_id must be unique per service."
-  }
-
-  validation {
-    condition = alltrue([for s in values(var.services) :
-      anytrue([for o in compact([s.github_owner_id, s.github_transfer_owner_id]) :
-        s.sub_claim_prefix == try("repo:${split("/", s.github_repository)[0]}@${o}/${split("/", s.github_repository)[1]}@${s.github_repo_id}", "")
-      ])
-    ])
-    error_message = "sub_claim_prefix must be repo:<owner>@<owner_id>/<repo>@<repo_id>, built from the same entry's github_repository, github_repo_id and github_owner_id or github_transfer_owner_id."
-  }
-
-  validation {
-    condition     = alltrue([for s in values(var.services) : can(regex("^[0-9]*$", s.github_transfer_owner_id))])
-    error_message = "github_transfer_owner_id must be empty or digits only."
   }
 
   validation {

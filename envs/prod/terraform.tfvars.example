@@ -8,19 +8,15 @@ state_kms_key_id     = "projects/your-production-project-id/locations/europe-wes
 services = {
   web = {
     service_name        = "your-service-name"
-    github_repository   = "example-owner/example-repo"
     github_owner_id     = "111111111"
     github_repo_id      = "222222222"
-    sub_claim_prefix    = "repo:example-owner@111111111/example-repo@222222222"
     deployer_account_id = "gh-deployer-web"
     secret_keys         = ["stats-pass"]
   }
   site = {
     service_name        = "your-site-name"
-    github_repository   = "example-owner/example-site"
     github_owner_id     = "111111111"
     github_repo_id      = "444444444"
-    sub_claim_prefix    = "repo:example-owner@111111111/example-site@444444444"
     deployer_account_id = "gh-deployer-site"
     secret_keys         = ["stats-pass"]
   }

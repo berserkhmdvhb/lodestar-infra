@@ -17,16 +17,14 @@ locals {
 module "ci_planner" {
   source = "../../modules/gcp-ci-planner"
 
-  project_id               = var.project_id
-  project_number           = var.project_number
-  github_owner_id          = var.ci_github_owner_id
-  github_transfer_owner_id = var.ci_github_transfer_owner_id
-  github_repo_id           = var.ci_github_repo_id
-  sub_claim_prefix         = var.ci_sub_claim_prefix
-  state_bucket             = module.state.state_bucket
-  state_kms_key_id         = module.state.kms_key_id
-  billing_account          = var.billing_account
-  admits_apply             = var.planner_admits_apply
+  project_id       = var.project_id
+  project_number   = var.project_number
+  github_owner_id  = var.ci_github_owner_id
+  github_repo_id   = var.ci_github_repo_id
+  state_bucket     = module.state.state_bucket
+  state_kms_key_id = module.state.kms_key_id
+  billing_account  = var.billing_account
+  admits_apply     = var.planner_admits_apply
 
   depends_on = [google_project_service.apis]
 }
@@ -44,21 +42,19 @@ module "applier" {
   source = "../../modules/gcp-ci-applier"
   count  = var.enable_applier ? 1 : 0
 
-  project_id               = var.project_id
-  project_number           = var.project_number
-  github_owner_id          = var.ci_github_owner_id
-  github_transfer_owner_id = var.ci_github_transfer_owner_id
-  github_repo_id           = var.ci_github_repo_id
-  sub_claim_prefix         = var.ci_sub_claim_prefix
-  root                     = "prod"
-  project_roles            = local.applier_roles.project_roles
-  iam_admin_roles          = local.applier_roles.iam_admin_roles
-  grantable_roles          = local.applier_roles.grantable_roles
-  resource_conditions      = local.applier_roles.resource_conditions
-  state_bucket             = module.state.state_bucket
-  state_kms_key_id         = module.state.kms_key_id
-  billing_account          = var.billing_account
-  billing_roles            = local.applier_roles.billing_roles
+  project_id          = var.project_id
+  project_number      = var.project_number
+  github_owner_id     = var.ci_github_owner_id
+  github_repo_id      = var.ci_github_repo_id
+  root                = "prod"
+  project_roles       = local.applier_roles.project_roles
+  iam_admin_roles     = local.applier_roles.iam_admin_roles
+  grantable_roles     = local.applier_roles.grantable_roles
+  resource_conditions = local.applier_roles.resource_conditions
+  state_bucket        = module.state.state_bucket
+  state_kms_key_id    = module.state.kms_key_id
+  billing_account     = var.billing_account
+  billing_roles       = local.applier_roles.billing_roles
 
   # module.ci_planner enables cloudbilling.googleapis.com, which the billing grant needs.
   depends_on = [google_project_service.apis, module.ci_planner]

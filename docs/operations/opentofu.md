@@ -241,10 +241,8 @@ project_id          = "${PROJECT_ID}"
 project_number      = "${PROJECT_NUMBER}"
 region              = "${REGION}"
 zone                = "${ZONE}"
-github_repository   = "${GH_REPO}"
 github_owner_id     = "${GH_OWNER_ID}"
 github_repo_id      = "${GH_REPO_ID}"
-sub_claim_prefix    = "${SUB_PREFIX}"
 billing_account     = "${BILLING_ACCOUNT}"
 budget_display_name = "${BUDGET_DISPLAY_NAME}"
 budget_id           = "${BUDGET_ID}"
@@ -260,8 +258,9 @@ tofu -chdir=envs/apps plan -out=import.tfplan
 
 Expect: `No changes` for the bootstrap plan; `0` from the `grep` (no empty value); nothing from `git status`
 (the tfvars file is ignored); then a plan ending in
-`Plan: 41 to import, 0 to add, N to change, 0 to destroy.` with at most 10 in-place updates. The owner's
-actual run said `41 to import, 0 to add, 1 to change, 0 to destroy`: only the cluster's state-only labels
+`Plan: 38 to import, 3 to add, N to change, 0 to destroy.` with at most 10 in-place updates. The 3 adds are the
+deployers' impersonation members, keyed on the repository ID. The owner's earlier run, before the members were keyed
+on the repository ID, said `41 to import, 0 to add, 1 to change, 0 to destroy`: only the cluster's state-only labels
 changed, and the APIs showed no change.
 
 **Pitfall: Service Usage 403.** If the plan ends in errors with
@@ -319,20 +318,20 @@ headers (9 `google_project_service` and 1 `google_container_cluster`); under eac
 are provider-side or state-only fields; applying them does not change Google Cloud. In the owner's run only the
 cluster line appeared (`1 to change`) and the APIs showed no change.
 
-The summary also lists what is imported: 9 APIs, 4 network, 2 node service account, 11 Workload Identity, 5
-conditional secret accessors, 7 secrets, 1 budget, 2 cluster and pool: 41 in all. Any other changed
+The summary also lists what is imported: 9 APIs, 4 network, 2 node service account, 8 Workload Identity, 5
+conditional secret accessors, 7 secrets, 1 budget, 2 cluster and pool: 38 in all. Any other changed
 attribute (for example a node pool `kubelet_config`) is a stop.
 
 ### 11.6 Apply the import, then prove "No changes"
 
-✏️ Writes state only. Nothing is created or deleted in Google Cloud.
+✏️ Writes state and creates the 3 impersonation members. Nothing else is created or deleted in Google Cloud.
 
 ```bash
 tofu -chdir=envs/apps apply import.tfplan
 tofu -chdir=envs/apps plan
 ```
 
-Expect: `Apply complete! Resources: 41 imported, 0 added, N changed, 0 destroyed.` (N was 1 in the owner's run) and then
+Expect: `Apply complete! Resources: 38 imported, 3 added, N changed, 0 destroyed.` (N was 1 in the owner's run) and then
 `No changes. Your infrastructure matches the configuration.` Anything else: stop.
 
 ✏️ Delete the plan file.
@@ -371,8 +370,8 @@ for env in dev qa production; do
 done
 ```
 
-Expect: each line ends with `/subject/<SUB_PREFIX>:environment:<env>` for its own environment and has no other
-member.
+Expect: each line ends with `/attribute.repo_env/<GH_REPO_ID>/<env>` for its own environment. A member made by hand
+(a `/subject/...` one) is not managed: remove it with `gcloud iam service-accounts remove-iam-policy-binding`.
 
 ### 11.8 Rollback of the import
 
@@ -514,7 +513,7 @@ gcloud services list --enabled --project "${PROJECT_ID}" --filter='config.name=c
 
 Expect: empty output (the plan enables it), or the name when it is already on. Both are fine.
 
-**The IDs and the immutable prefix.**
+**The repository ID.**
 
 🔍
 
@@ -522,21 +521,17 @@ Expect: empty output (the plan enables it), or the name when it is already on. B
 unset GH_REPO
 export LODESTAR_REPO="${GH_OWNER}/lodestar-infra"
 export LODESTAR_REPO_ID="$(gh api "repos/${LODESTAR_REPO}" --jq .id)"
-export LODESTAR_SUB_PREFIX="$(gh api "repos/${LODESTAR_REPO}/actions/oidc/customization/sub" --jq '.sub_claim_prefix // empty')"
-printf '%s\n' "${LODESTAR_REPO_ID}" "${LODESTAR_SUB_PREFIX}"
+printf '%s\n' "${LODESTAR_REPO_ID}"
 ```
 
-Expect: a number, then `repo:<owner>@<number>/lodestar-infra@<number>`. If the second line is empty, build the
-immutable form from the IDs as the CI identity runbook (step 1) shows.
+Expect: a number.
 
 **The tfvars lines, appended once.**
 
 ✏️ Local files only.
 
 ```bash
-grep -q '^ci_github_repository ' envs/apps/terraform.tfvars || printf 'ci_github_repository = "%s"\n' "${LODESTAR_REPO}" >> envs/apps/terraform.tfvars
 grep -q '^ci_github_repo_id ' envs/apps/terraform.tfvars || printf 'ci_github_repo_id    = "%s"\n' "${LODESTAR_REPO_ID}" >> envs/apps/terraform.tfvars
-grep -q '^ci_sub_claim_prefix ' envs/apps/terraform.tfvars || printf 'ci_sub_claim_prefix  = "%s"\n' "${LODESTAR_SUB_PREFIX}" >> envs/apps/terraform.tfvars
 tofu fmt envs/apps/terraform.tfvars
 ```
 
@@ -552,7 +547,7 @@ mv envs/apps/terraform.tfvars.new envs/apps/terraform.tfvars
 tofu fmt envs/apps/terraform.tfvars
 ```
 
-Expect: no output from the `awk` and `mv` lines; each key once (`grep -c '^ci_' envs/apps/terraform.tfvars` prints 3).
+Expect: no output from the `awk` and `mv` lines; each key once (`grep -c '^ci_' envs/apps/terraform.tfvars` prints 1).
 
 **Plan, apply, "No changes".**
 
@@ -576,7 +571,7 @@ tofu -chdir=envs/apps plan
 
 Expect: `Apply complete! Resources: 12 added, 0 changed, 0 destroyed.` then `No changes.`
 
-**The 16 secrets and the 2 variables.**
+**The 12 secrets and the 2 variables.**
 
 As run, the first two lines read the `envs/apps` outputs `CI_WIF_PROVIDER` and `CI_SERVICE_ACCOUNT`. Phase 5 moved the
 planner to `bootstrap/` and removed those outputs, so the lines now read `bootstrap`'s `ci_workload_identity_provider`
@@ -595,13 +590,9 @@ set_secret TF_PROJECT_NUMBER project_number
 set_secret TF_BILLING_ACCOUNT billing_account
 set_secret TF_BUDGET_ID budget_id
 set_secret TF_BUDGET_DISPLAY_NAME budget_display_name
-set_secret TF_GITHUB_REPOSITORY github_repository
 set_secret TF_GITHUB_OWNER_ID github_owner_id
 set_secret TF_GITHUB_REPO_ID github_repo_id
-set_secret TF_SUB_CLAIM_PREFIX sub_claim_prefix
-set_secret TF_CI_GITHUB_REPOSITORY ci_github_repository
 set_secret TF_CI_GITHUB_REPO_ID ci_github_repo_id
-set_secret TF_CI_SUB_CLAIM_PREFIX ci_sub_claim_prefix
 set_secret TF_STATE_BUCKET state_bucket
 set_secret TF_STATE_KMS_KEY_ID state_kms_key_id
 gh variable set TF_REGION --body "${REGION}" --repo "${LODESTAR_REPO}"
@@ -615,7 +606,7 @@ gh secret list --repo "${LODESTAR_REPO}" | cut -f1 | sort | wc -l
 gh variable list --repo "${LODESTAR_REPO}" | cut -f1 | sort
 ```
 
-Expect: `16`, then `TF_REGION` and `TF_ZONE`.
+Expect: `12`, then `TF_REGION` and `TF_ZONE`.
 
 **The first drift run, and the scan of its public log.** The repository is public, so its Actions log is public.
 Before trusting the setup, count the occurrences of each identifying value in the log. The values are read from
